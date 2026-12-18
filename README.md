@@ -3,7 +3,10 @@
 Track local Codex and Claude Code threads from the macOS menu bar. See what’s running, which questions need an answer, and what finished while you were away.
 
 <p align="center">
-  <img src="docs/rollcall.png" width="450" alt="Rollcall with sample threads. Codex needs an answer about release notes while Claude Code tests a checkout fix with two of four steps complete.">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/rollcall-light.png">
+    <img src="docs/rollcall.png" width="450" alt="Now shows Codex waiting for input on the Storefront v2.4 release notes and Claude Code testing mobile checkout with two of four steps done.">
+  </picture>
 </p>
 
 ## Install from source
@@ -27,6 +30,18 @@ Click the checkmark in your menu bar. Choose Codex or Claude Code, then click **
 - **Now** shows active threads and requests for input. Expand a row for the current checklist. If Codex hasn’t reported steps, Rollcall shows recorded tool activity after five minutes by default. Tool activity can include failed attempts.
 - **Changes** shows completed steps, blockers, questions, failures and confirmed unread results. When you switch tabs or close the menu, Rollcall clears the steps you saw. New steps and rows you haven’t seen stay in Changes.
 - **Recent** lists finished and quiet threads regardless of read status. Expand a thread to see its checklist and files. Select **Automations** to see automation runs. **Mark All as Read** applies only to eligible runs in those results.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/changes-light.png">
+    <img src="docs/changes.png" width="372" alt="Changes shows a question, two newly completed steps and an unread build report with a Mark Read button.">
+  </picture>
+  &nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/recent-light.png">
+    <img src="docs/recent.png" width="372" alt="Recent lists six threads by title, source and time, with an Automations filter and an Expand All button.">
+  </picture>
+</p>
 
 If you use Task Master, enable **Show saved Task Master checklists** in **Settings → Sources**. Rollcall looks for `.taskmaster/tasks/tasks.json` in project folders and shows the saved roadmap in matching threads in Recent and Changes. You can skip this entirely for live thread progress.
 

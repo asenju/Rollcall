@@ -87,7 +87,7 @@ struct PreferencesView: View {
             Text("When a checklist is missing or stale, expand the thread to see recent tool activity. Only reported steps count toward completion.")
         }
         Section("While you were away") {
-            Text("Changes tracks new steps, questions and results until you mark them seen. Mark Seen clears the summary here. Mark Read also updates Codex for supported threads and the selected automation’s local inbox entry.")
+            Text("When you leave Changes, Rollcall clears the steps you saw. Questions, blockers, failures and confirmed unread results stay until you address them or choose Mark Seen. Mark Read also updates supported Codex threads and automations. Recent keeps your history regardless of read status.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
     }

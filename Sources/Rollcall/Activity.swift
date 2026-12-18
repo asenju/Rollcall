@@ -21,6 +21,15 @@ struct Session: Identifiable, Equatable {
     var desktopID: String?
     var inboxStamp: Int64?
     var inputRequest: String?
+    // An attached conversation has its own turn, checklist, link and read state.
+    struct Parent: Equatable {
+        let id, title, folder: String
+    }
+    var parent: Parent?
+    var fullTitle: String {
+        guard let parent else { return title }
+        return parent.title == title ? title : parent.title + " › " + title
+    }
     var id: String { provider.rawValue + key }
     var project: String { folder.isEmpty ? provider.rawValue : URL(fileURLWithPath: folder).lastPathComponent }
     var ongoing: Bool { [.running, .waiting, .quiet].contains(phase) }
@@ -43,6 +52,13 @@ struct Session: Identifiable, Equatable {
         return a.id < b.id
     }
     func elapsed(_ now: Date) -> TimeInterval? { start.map { max(0, (phase == .running ? now : last).timeIntervalSince($0)) } }
+    func recentAge(at now:Date) -> String {
+        let minutes = max(0,Int(now.timeIntervalSince(last) / 60))
+        if minutes == 0 { return "Less than a minute ago" }
+        if minutes < 60 { return "\(minutes)m ago" }
+        let remainder = minutes % 60
+        return remainder == 0 ? "\(minutes / 60)h ago" : "\(minutes / 60)h \(remainder)m ago"
+    }
     func long(_ now: Date) -> Bool { (elapsed(now) ?? 0) >= 300 }
     // Quiet means that we lost positive evidence of activity. It does not imply completion.
     func effective(at now: Date) -> Session? {

@@ -25,7 +25,10 @@ struct Panel: View {
         .frame(maxWidth:.infinity,maxHeight:.infinity)
         .background(Color(nsColor:.windowBackgroundColor).opacity(0.96))
         .environmentObject(feed).tint(feed.options.color)
-        .onChange(of:feed.tab) { _, _ in automationsOnly = false }
+        .onChange(of:feed.tab) { _, tab in
+            automationsOnly = false
+            if tab == "Recent" && source == "Unread" { clearFilters() }
+        }
         .onChange(of:feed.options.hideAutomations) { _, _ in automationsOnly = false }
         .onChange(of:feed.options.showCodex) { _, _ in automationsOnly = false }
         .onChange(of:feed.options.mask) { _, mask in
@@ -48,8 +51,7 @@ struct Panel: View {
             HStack(spacing:2) {
                 ForEach(["Now","Changes","Recent"],id:\.self) { name in
                     let selected = feed.tab == name
-                    let count = name == "Changes" ? feed.changes.count :
-                        name == "Recent" ? feed.book.recentUnreadCount(data,options:feed.options) : 0
+                    let count = name == "Changes" ? feed.changes.count : 0
                     Button {
                         feed.tab = name
                         if source == "Automations" || source == "Unread" || source == "Snoozed" { clearFilters() }
@@ -120,7 +122,7 @@ struct Panel: View {
     }
     private var searchFilters: [String] {
         if feed.tab != "Recent" { return ["All","Codex","Claude","Automations","Unread","Snoozed"] }
-        return automationsOnly ? ["All","Unread","Snoozed"] : ["All","Codex","Claude","Unread","Snoozed"]
+        return automationsOnly ? ["All","Snoozed"] : ["All","Codex","Claude","Snoozed"]
     }
     private func clearFilters() { search = false; query = ""; source = "All" }
     private func matches(_ value:String) -> Bool { query.isEmpty || value.localizedCaseInsensitiveContains(query) }
@@ -134,7 +136,7 @@ struct Panel: View {
         default: if s.provider.rawValue != source { return false }
         }
         let progress = s.progress ?? SessionProgress()
-        return matches(s.title + " " + s.folder) || progress.tasks.contains { matches($0.title) }
+        return matches(s.fullTitle + " " + s.folder) || progress.tasks.contains { matches($0.title) }
             || !progress.roadmaps(for:s,among:boards).isEmpty
     }
 
@@ -146,9 +148,7 @@ struct Panel: View {
         let changes = feed.tab == "Changes"
         let recent = feed.tab == "Recent"
         let ids = Set(visible.map(\.id))
-        let previews = recent
-            ? Set(visible.filter { feed.book.hasRecentPreview($0,at:now,options:feed.options) }.map(\.id))
-            : (feed.options.layout == "Compact" || feed.options.mask ? Set<String>() : ids)
+        let previews = recent || feed.options.layout == "Compact" || feed.options.mask ? Set<String>() : ids
         let collapse = feed.rows.hasOpenRows(ids,previews:previews)
         VStack(spacing:0) {
             HStack {
@@ -166,6 +166,8 @@ struct Panel: View {
                         feed.book.markSeen(visible,at:visible.count == feed.changes.count ? now : nil)
                     }.help("Clear these changes in Rollcall only").disabled(visible.isEmpty)
                 } else {
+                    let bulkRuns = recent && automationsOnly && !feed.options.mask
+                        ? visible.filter(AutomationRead.supports) : []
                     if recent && feed.options.showCodex && !feed.options.hideAutomations {
                         Picker("Recent threads",selection:$automationsOnly) {
                             Text("All").tag(false)
@@ -177,25 +179,20 @@ struct Panel: View {
                     } else if !recent {
                         Text(Snapshot(sessions:visible).nowSummary).lineLimit(1)
                     }
-                    if recent && !automationsOnly && (source != "All" || !query.isEmpty) {
-                        let unread = visible.filter { feed.book.unread($0) }.count
-                        Text("\(unread) unread").lineLimit(1).help("\(visible.count) recent threads")
-                    }
                     Spacer(minLength:0)
-                    if recent && automationsOnly {
-                        let unread = visible.filter(AutomationRead.supports)
-                        let busy = unread.contains { feed.reading.contains($0.id) }
+                    if !bulkRuns.isEmpty {
+                        let busy = bulkRuns.contains { feed.reading.contains($0.id) }
                         Button(busy ? "Marking…" : "Mark All as Read") {
-                            feed.markAutomationsRead(unread)
-                        }.disabled(busy || unread.isEmpty || feed.options.mask)
+                            feed.markAutomationsRead(bulkRuns)
+                        }.disabled(busy)
                             .fixedSize()
-                            .help("Mark all \(unread.count) unread automations in these results as read in Rollcall and Codex")
+                            .help("Mark all \(bulkRuns.count) unread automations in these results as read in Rollcall and Codex")
                     }
                     let label = collapse ? "Collapse All" : "Expand All"
                     Button {
                         feed.rows.set(ids,expanded:!collapse)
                     } label: {
-                        if recent && automationsOnly {
+                        if !bulkRuns.isEmpty {
                             Image(systemName:collapse ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                                 .frame(width:22,height:20).contentShape(Rectangle())
                         } else { Text(label) }

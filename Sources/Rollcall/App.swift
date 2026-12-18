@@ -147,6 +147,8 @@ import Carbon
         icon.button?.toolTip = "Rollcall · " + s.nowSummary
     }
     func popoverWillShow(_ notification:Notification) { reader?.setVisible(true) }
+    func popoverDidShow(_ notification:Notification) { feed.panelVisible = true }
+    func popoverWillClose(_ notification:Notification) { feed.panelVisible = false }
     func popoverDidClose(_ notification:Notification) { reader?.setVisible(false) }
     @objc private func toggle() {
         guard let button = icon.button else { return }

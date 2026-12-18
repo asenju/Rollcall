@@ -136,6 +136,9 @@ final class Monitor {
         report.sessions = report.sessions.compactMap { $0.effective(at:now) }.filter(options.includes).sorted(by:Session.displayOrder)
         var sites = Set(report.sessions.map(\.folder).filter { !$0.isEmpty })
         for index in report.sessions.indices {
+            if let parent = report.sessions[index].parent, !options.includes(parent.folder) {
+                report.sessions[index].parent = nil
+            }
             let session = report.sessions[index]
             if !session.ongoing, let final = finished[session.id], final.0 == session.version,
                !force || !expanded.contains(session.id) {

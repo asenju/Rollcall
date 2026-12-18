@@ -38,16 +38,17 @@ struct SessionRow: View {
     @EnvironmentObject private var feed: Feed
     @State private var hovering = false
     private var masked:Bool { feed.options.mask }
-    private var history:Bool { change != nil || feed.tab == "Recent" }
+    private var recent:Bool { feed.tab == "Recent" }
+    private var history:Bool { change != nil || recent }
     private var compact:Bool { feed.options.layout == "Compact" }
     private var expanded: Bool { !masked && feed.rows.expanded.contains(session.id) }
-    private var preview: Bool { !masked && !feed.rows.collapsed.contains(session.id) && (!compact || expanded) }
+    private var preview: Bool { !masked && !feed.rows.collapsed.contains(session.id) && ((!recent && !compact) || expanded) }
     private var sleeping:Bool { feed.book.snoozed(session,at:now) }
     private var pinned:Bool { feed.book.pins.contains(session.id) }
-    private var unread:Bool { !session.ongoing && feed.book.unread(session) }
-    private var checkingRead:Bool { session.awaitingReceipt(at:now) }
+    private var unread:Bool { !recent && feed.book.unread(session) }
+    private var checkingRead:Bool { !recent && session.awaitingReceipt(at:now) }
     private var showsReadAction:Bool {
-        checkingRead || (unread && (AutomationRead.supports(session) || Navigation.supportsRead(session) || session.sourceUnread == nil))
+        checkingRead || (unread && (AutomationRead.supports(session) || Navigation.supportsRead(session)))
     }
     private var steps:[Checklist.Item] {
         session.progress?.tasks.filter(\.inScope) ?? []
@@ -104,7 +105,7 @@ struct SessionRow: View {
     private var canOpen:Bool { Navigation.supportsOpen(session) }
 
     var body: some View {
-        let inset:CGFloat = history ? 23 : 0
+        let inset:CGFloat = change != nil ? 23 : 0
         VStack(alignment:.leading,spacing:compact && !expanded ? 3 : history ? 4 : 6) {
             title
             metadata.padding(.leading,inset)
@@ -119,10 +120,31 @@ struct SessionRow: View {
             }
         }.font(.system(size:feed.options.largerText == true ? 14 : 12))
             .padding(.vertical,compact && !expanded ? 8 : history && !expanded ? 10 : 12)
+            .background {
+                if feed.panelVisible, !masked, session.phase == .running, !session.blocked,
+                   let change, change.steps > 0 {
+                    progressVisibility
+                }
+            }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .contextMenu { if !masked { contextActions } }
         Divider().padding(.leading,inset)
+    }
+
+    // A lazy stack can construct rows outside the viewport. Require the title and
+    // progress to stay visible briefly, so scrolling past a row doesn't dismiss it.
+    private var progressVisibility: some View {
+        GeometryReader { proxy in
+            let viewport = proxy.bounds(of:.scrollView) ?? .zero
+            let visible = proxy.size.height > 0 && viewport.minY <= 1 &&
+                viewport.maxY >= min(proxy.size.height, 80) - 1
+            Color.clear.task(id:visible ? session.turnKey : nil) {
+                guard visible else { return }
+                do { try await Task.sleep(for:.milliseconds(800)) } catch { return }
+                feed.viewedProgress(session)
+            }
+        }
     }
 
     private var finished:Bool { history && session.phase == .finished && !sleeping }
@@ -130,14 +152,20 @@ struct SessionRow: View {
     private var title: some View {
         Button { feed.rows.set([session.id],expanded:!expanded) } label: {
             HStack(spacing:7) {
-                Image(systemName:finished && unread ? "checkmark.circle.fill" : symbol)
-                    .foregroundStyle(finished ? (unread ? Color.blue : .secondary) : color)
-                    .font(.system(size:14,weight:.semibold))
-                    .frame(width:history ? 16 : nil)
-                    .accessibilityLabel(finished && unread ? "Unread, " + status : status)
-                Text(masked ? (session.isAutomation ? "Private automation" : "Private thread") : session.title)
-                    .font(.system(size:feed.options.largerText == true ? 16 : 14,weight:history && !unread && !session.needsAttention ? .medium : .semibold))
-                    .lineLimit(expanded ? 5 : 1).multilineTextAlignment(.leading)
+                if !recent {
+                    Image(systemName:finished && unread ? "checkmark.circle.fill" : symbol)
+                        .foregroundStyle(finished ? (unread ? Color.blue : .secondary) : color)
+                        .font(.system(size:14,weight:.semibold))
+                        .frame(width:history ? 16 : nil)
+                        .accessibilityLabel(finished && unread ? "Unread, " + status : status)
+                }
+                VStack(alignment:.leading, spacing:2) {
+                    Text(masked ? (session.isAutomation ? "Private automation" : "Private thread") : (session.parent?.title ?? session.title))
+                        .font(.system(size:feed.options.largerText == true ? 16 : 14,weight:history && !unread && !session.needsAttention ? .medium : .semibold))
+                    if !masked, let parent = session.parent, parent.title != session.title {
+                        Text(session.title).foregroundStyle(.secondary)
+                    }
+                }.lineLimit(expanded ? 5 : 1).multilineTextAlignment(.leading)
                 if unread && !finished { Circle().fill(.blue).frame(width:7,height:7).accessibilityLabel("Unread") }
                 Spacer(minLength:2)
                 if showChecklist {
@@ -156,6 +184,7 @@ struct SessionRow: View {
     // Show what changed since the last visit, not the full checklist total.
     private var historyStatus:String? {
         if sleeping { return nil }
+        if recent && !expanded { return nil }
         if session.needsAttention || session.phase == .failed || session.phase == .stopped { return status }
         if session.phase == .quiet { return "Quiet" }
         if let count = change?.steps, count > 0 {
@@ -166,7 +195,9 @@ struct SessionRow: View {
 
     private var timing: some View {
         Group {
-            if session.ongoing && session.phase != .quiet, let elapsed = session.elapsed(now) {
+            if recent {
+                Text(session.recentAge(at:now))
+            } else if session.ongoing && session.phase != .quiet, let elapsed = session.elapsed(now) {
                 Text(duration(elapsed))
             } else { Text(duration(now.timeIntervalSince(session.last)) + " ago") }
         }.monospacedDigit().fixedSize()
@@ -240,6 +271,7 @@ struct SessionRow: View {
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .tint(history ? Color.secondary : feed.options.color)
                     .accessibilityLabel("Thread actions").help("Pin, hide, snooze and more")
+                    .opacity(!recent || hovering || expanded ? 1 : 0)
             }
         }.foregroundStyle(.secondary).font(.system(size:feed.options.largerText == true ? 13 : 12))
     }
@@ -308,12 +340,10 @@ struct SessionRow: View {
         } label: {
             HStack(spacing:5) {
                 if checkingRead { ProgressView().controlSize(.mini) }
-                Text(feed.reading.contains(session.id) ? "Marking…" :
-                     checkingRead || session.sourceUnread != nil ? "Mark Read" : "Mark Read Here")
+                Text(feed.reading.contains(session.id) ? "Marking…" : "Mark Read")
             }
         }.disabled(checkingRead || feed.reading.contains(session.id))
             .help(checkingRead ? "Waiting for Codex to confirm the read status of this run" :
-                  session.sourceUnread == nil ? "Mark read in Rollcall only" :
                     session.isAutomation ? "Mark this run read in Rollcall and the local Codex automation inbox" : "Mark read in Rollcall and Codex")
     }
     @ViewBuilder private var contextActions:some View {

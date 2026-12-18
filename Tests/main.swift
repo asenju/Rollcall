@@ -323,23 +323,25 @@ do {
     expired.sourceUnread = true
     var quiet = orderedExample("silent",-900,-600,-240,.quiet)
     quiet.sourceUnread = true
-    func count() -> Int {
-        book.recentUnreadCount(Snapshot(sessions:[run,automation,expired,quiet],now:now),options:options)
+    func recent() -> [Session] {
+        book.threads([run,automation,expired,quiet],for:"Recent",at:now,options:options)
     }
     book.start(Snapshot(sessions:[run],now:now))
-    check(count() == 1)
+    check(recent() == [automation,quiet] && !book.unread(quiet))
     run.phase = .finished
     run.sourceUnread = true
-    check(count() == 2)
+    check(recent() == [automation,run,quiet])
     book.markSeen([run,automation],at:now)
-    check(count() == 2)
+    check(recent() == [automation,run,quiet] && book.unread(automation))
     run.sourceUnread = false
-    check(count() == 1)
+    check(recent() == [automation,run,quiet])
     automation.sourceUnread = false
-    check(count() == 0)
+    check(recent() == [automation,run,quiet])
+    run.sourceUnread = nil
+    check(recent() == [automation,run,quiet])
     options.historyHours = 4
-    check(count() == 1)
-    print("PASS Recent unread count tracks finishes, reads, automations and history independently of Changes")
+    check(recent() == [automation,run,quiet,expired])
+    print("PASS Recent keeps finished and quiet threads in order across reads, reviews and missing receipts")
 }
 
 do {
@@ -392,8 +394,80 @@ do {
     let restored = try JSONDecoder().decode(ChangeBook.self,from:JSONEncoder().encode(book))
     check(restored.change(run) == nil && !restored.unread(run))
     run.turnID = "third"
+    check(restored.change(run) == nil)
+    run.sourceUnread = true
     check(restored.change(run) != nil)
     print("PASS Changes clears reads, reruns and answered questions but retains subsequent steps, blockers and results")
+}
+
+do {
+    var book = ChangeBook()
+    book.start(Snapshot(sessions:[],now:now.addingTimeInterval(-3600)))
+    let options = Preferences()
+    let cli = Session(provider:.claude,key:"job",title:"Job",folder:"",start:now,last:now,phase:.finished)
+    var desktop = Session(provider:.claude,key:"desktop",title:"Thread",folder:"",start:now,last:now,
+                          phase:.finished,desktopID:"local_thread")
+    desktop.outputs = [sandbox.appendingPathComponent("report.md")]
+    var result = orderedExample("late-receipt",nil,-300,-1,.finished)
+    var automation = result
+    automation.isAutomation = true
+    let unknown = [cli,desktop,result]
+    check(book.threads(unknown,for:"Recent",at:now,options:options).count == unknown.count)
+    check(!unknown.contains(where:book.unread))
+    check(book.threads(unknown,for:"Changes",at:now,options:options).isEmpty)
+    check(book.change(automation) == nil && !book.unread(automation))
+    result.sourceUnread = true
+    check(book.change(result) != nil && book.unread(result))
+    result.sourceUnread = false
+    check(book.change(result) == nil && !book.unread(result))
+    for state in [Phase.failed,.waiting] {
+        desktop.phase = state
+        check(book.change(desktop) != nil && !book.unread(desktop))
+    }
+    print("PASS Only confirmed unread finishes count. Unknown results stay in Recent, failures and questions remain visible.")
+}
+
+do {
+    var book = ChangeBook()
+    let since = now.addingTimeInterval(-600)
+    book.start(Snapshot(sessions:[],now:since))
+    var shown = older
+    shown.turnID = "first"
+    shown.progress = SessionProgress(tasks:[.init(title:"First",status:"done")])
+    var offscreen = newer
+    offscreen.progress = shown.progress
+    let rows = [shown.id:Checkpoint(shown)]
+    var next = shown
+    next.progress?.tasks.append(.init(title:"Second",status:"done"))
+    var changed = next
+    changed.turnID = "another"
+    check(!book.reviewProgress(rows,in:[changed],at:now))
+    changed = shown
+    changed.progress?.tasks = [.init(title:"Replacement",status:"done")]
+    check(!book.reviewProgress(rows,in:[changed],at:now))
+    for phase in [Phase.waiting,.finished,.failed,.quiet] {
+        changed = next
+        changed.phase = phase
+        changed.sourceUnread = true
+        check(!book.reviewProgress(rows,in:[changed],at:now) && book.change(changed) != nil)
+    }
+    changed = next
+    changed.progress?.tasks.append(.init(title:"Approval",status:"blocked"))
+    check(!book.reviewProgress(rows,in:[changed],at:now) && book.change(changed)?.label == "Blocked")
+    book.setHidden(shown.id,true)
+    check(!book.reviewProgress(rows,in:[shown],at:now))
+    book.setHidden(shown.id,false)
+    book.snoozes[shown.id] = now.addingTimeInterval(60)
+    check(!book.reviewProgress(rows,in:[shown],at:now))
+    book.snoozes.removeAll()
+    check(book.reviewProgress(rows,in:[next,offscreen],at:now))
+    check(book.change(next)?.steps == 1 && book.change(next)?.detail == "Second")
+    check(book.change(offscreen)?.steps == 1 && book.since == since)
+    check(book.reviewProgress([next.id:Checkpoint(next)],in:[next],at:now))
+    check(!book.reviewProgress(rows,in:[next],at:now))
+    let restored = try JSONDecoder().decode(ChangeBook.self,from:JSONEncoder().encode(book))
+    check(restored.change(next) == nil && restored.change(offscreen)?.steps == 1)
+    print("PASS Reviewed progress survives restart without clearing new steps, unseen rows, reruns or requests")
 }
 
 do {
@@ -426,11 +500,11 @@ do {
     let saved = try JSONEncoder().encode(book)
     book = try JSONDecoder().decode(ChangeBook.self,from:saved)
     check(book.hidden == [tie.id] && rows("Recent").isEmpty && rows("Changes").isEmpty)
-    check(book.recentUnreadCount(book.visible(snapshot),options:options) == 0)
+    check(!rows("Recent").contains(where:book.unread))
     check(snapshot.sessions[2].sourceUnread == true && book.pins.contains(tie.id))
     book.setHidden(tie.id,false)
     check(rows("Recent").first?.id == tie.id && rows("Changes").first?.id == tie.id)
-    check(book.recentUnreadCount(book.visible(snapshot),options:options) == 1)
+    check(rows("Recent").filter(book.unread) == [snapshot.sessions[2]])
     snapshot.sessions[2] = tie
     check(rows("Now") == [tie,newer,older])
     book.togglePin(tie.id)
@@ -440,26 +514,13 @@ do {
 }
 
 do {
-    var book = ChangeBook()
-    var options = Preferences()
-    var row = orderedExample("recent-preview",nil,-300,-60,.finished)
-    row.progress = SessionProgress(tasks:[.init(title:"Done",status:"done")])
-    func preview() -> Bool { book.hasRecentPreview(row,at:now,options:options) }
-    check(!preview())
-    options.layout = "Detailed"
-    check(preview())
-    options.layout = "Standard"
-    book.snoozes[row.id] = now.addingTimeInterval(60)
-    check(preview())
-    book.snoozes.removeAll()
-    row.outputs = [sandbox.appendingPathComponent("report.md")]
-    check(preview())
-    options.mask = true
-    check(!preview())
-    options.mask = false
-    options.layout = "Compact"
-    check(!preview())
-    print("PASS Recent only counts visible previews for Collapse All")
+    let row = orderedExample("recent-age",nil,-300,0,.finished)
+    check(row.recentAge(at:now.addingTimeInterval(59)) == "Less than a minute ago")
+    check(row.recentAge(at:now.addingTimeInterval(60)) == "1m ago")
+    check(row.recentAge(at:now.addingTimeInterval(3599)) == "59m ago")
+    check(row.recentAge(at:now.addingTimeInterval(3600)) == "1h ago")
+    check(row.recentAge(at:now.addingTimeInterval(6071)) == "1h 41m ago")
+    print("PASS Recent timestamps stay stable between minute boundaries")
 }
 
 var disclosure = RowDisclosure()
@@ -797,4 +858,48 @@ do {
     check(blocked.notificationTitle == "Blocked" && waiting.notificationTitle == "Needs input")
     check(waiting.needsAttention && !waiting.blockedRun)
     print("PASS blocked tasks stay distinct from explicit questions in counts and notification titles")
+}
+
+do {
+    // The host conversation can be idle for days while its attached thread runs.
+    try database("state_5","""
+        ALTER TABLE threads ADD COLUMN attached_thread_parent_id TEXT;
+        INSERT INTO threads VALUES
+        ('host','Audio project','/tmp/host',0,'','vscode','user',\(stamp-172800),NULL),
+        ('child','Test captions','/tmp/child',0,'','vscode','user',\(stamp-2000),'host');
+        """)
+    try database("thread_history_1","""
+        INSERT INTO thread_turns VALUES ('child','live','inProgress',1,\(stamp-80),NULL);
+        INSERT INTO thread_items VALUES ('child','live',1,NULL,NULL,\(stamp*1000),'agentMessage','{"phase":"commentary","text":"- [~] Check microphone"}');
+        """)
+    let reader = CodexReader(sandbox.appendingPathComponent(".codex"))
+    let active = try reader.read(now).filter { ["host","child"].contains($0.key) }
+    check(active.count == 1 && active[0].key == "child" && active[0].turnID == "live")
+    let child = active[0]
+    check(child.fullTitle == "Audio project › Test captions" && child.parent?.id == "Codexhost")
+    check(child.phase == .running && child.threadStart == Date(timeIntervalSince1970:Double(stamp-2000)))
+    let progress = try reader.progress(for:child)
+    check(progress.tasks.map(\.title) == ["Check microphone"])
+    var book = ChangeBook()
+    book.setHidden("Codexhost",true)
+    let filtered = book.visible(Snapshot(sessions:active))
+    check(filtered.sessions.count == 1 && filtered.sessions[0].fullTitle == "Test captions")
+    book.setHidden(child.id,true)
+    check(book.visible(Snapshot(sessions:active)).sessions.isEmpty)
+    var options = Preferences()
+    options.excluded = ["/tmp/host"]
+    var snapshot: Snapshot?
+    let monitor = Monitor(root:sandbox) { snapshot = $0 }
+    monitor.configure(options)
+    monitor.start()
+    let deadline = Date().addingTimeInterval(5)
+    while snapshot == nil && Date()<deadline { RunLoop.current.run(until:Date().addingTimeInterval(0.02)) }
+    check(snapshot?.sessions.first { $0.key == "child" }?.fullTitle == "Test captions")
+    try database("state_5","UPDATE threads SET name='Audio tests' WHERE id='host'")
+    let renamed = try reader.read(now).first { $0.key == "child" }
+    check(renamed?.fullTitle == "Audio tests › Test captions")
+    try database("state_5","UPDATE threads SET archived=1 WHERE id='host'")
+    let archived = try reader.read(now).first { $0.key == "child" }
+    check(archived?.fullTitle == "Test captions")
+    print("PASS attached Codex conversation keeps both titles, one active row, child identity and progress, hidden, excluded and archived parent privacy")
 }

@@ -25,8 +25,8 @@ The script builds for your Mac, signs the app locally, installs it in `~/Applica
 Click the checkmark in your menu bar. Choose Codex or Claude Code, then click **Start Watching**. If you have no active work, start a local thread in a selected tool. You can revisit setup in **Settings → Sources**.
 
 - **Now** shows active threads and requests for input. Expand a row for the current checklist. If Codex hasn’t reported steps, Rollcall shows recorded tool activity after five minutes by default. Tool activity can include failed attempts.
-- **Changes** shows completed steps, blockers, questions and unread results. Reading a result or starting another turn clears the previous update. New progress can bring the thread back.
-- **Recent** shows finished and quiet threads. Select **Automations** to see automation runs directly. **Mark All as Read** applies only to eligible unread runs in the filtered results.
+- **Changes** shows completed steps, blockers, questions, failures and confirmed unread results. When you switch tabs or close the menu, Rollcall clears the steps you saw. New steps and rows you haven’t seen stay in Changes.
+- **Recent** lists finished and quiet threads regardless of read status. Expand a thread to see its checklist and files. Select **Automations** to see automation runs. **Mark All as Read** applies only to eligible runs in those results.
 
 If you use Task Master, enable **Show saved Task Master checklists** in **Settings → Sources**. Rollcall looks for `.taskmaster/tasks/tasks.json` in project folders and shows the saved roadmap in matching threads in Recent and Changes. You can skip this entirely for live thread progress.
 
@@ -34,6 +34,6 @@ If you use Task Master, enable **Show saved Task Master checklists** in **Settin
 
 Rollcall reads local session records under `~/.codex`, `~/.claude` and Claude’s Application Support folders for the tools you enable. It uses activity metadata, visible Codex updates and questions, task lists and document links in final replies. Settings, thread identifiers and progress checkpoints stay on your Mac.
 
-**Mark Seen** only affects Rollcall. **Mark Read** can update Codex through its local app server. For automations, Rollcall writes the read timestamp directly to the selected runs in Codex’s local inbox database. **Mark Read Here** only changes Rollcall.
+**Mark Seen** only affects Rollcall. **Mark Read** can update Codex through its local app server. For automations, Rollcall writes the read timestamp directly to the selected runs in Codex’s local inbox database.
 
 Rollcall relies on local file formats that can change between app versions. Checklist completeness depends on what the tool records. Some live permission prompts may not appear. Direct conversation links and read receipts depend on compatible desktop apps. No hook is required or installed.

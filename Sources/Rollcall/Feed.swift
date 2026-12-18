@@ -43,10 +43,42 @@ extension Preferences {
     @Published var error: String?
     @Published var refreshing = false
     @Published var refreshedAt: Date?
-    @Published var rows = RowDisclosure()
+    // Opening a checklist in Now or Changes should not expand it in history.
+    @Published private var activityRows = RowDisclosure()
+    @Published private var recentRows = RowDisclosure()
+    var rows: RowDisclosure {
+        get { tab == "Recent" ? recentRows : activityRows }
+        set {
+            if tab == "Recent" { recentRows = newValue }
+            else { activityRows = newValue }
+        }
+    }
     @Published var reading = Set<String>()
-    @Published var tab: String
-    @Published var settings = false
+    @Published var tab: String {
+        didSet { if oldValue == "Changes" && tab != oldValue { finishReview() } }
+    }
+    @Published var settings = false {
+        didSet { if settings { finishReview() } }
+    }
+    @Published var panelVisible = false {
+        didSet { if !panelVisible { finishReview() } }
+    }
+    private var displayedSteps = [String:Checkpoint]()
+
+    func viewedProgress(_ session:Session) {
+        guard panelVisible, tab == "Changes", !settings, !options.mask,
+              session.phase == .running, !session.blocked else { return }
+        // Keep the first view of this turn. More steps can arrive before the tab closes.
+        if displayedSteps[session.id]?.turn != session.turnKey {
+            displayedSteps[session.id] = Checkpoint(session)
+        }
+    }
+    private func finishReview() {
+        defer { displayedSteps.removeAll() }
+        guard !displayedSteps.isEmpty, let latest else { return }
+        var updated = book
+        if updated.reviewProgress(displayedSteps,in:latest.sessions,at:latest.now) { book = updated }
+    }
     @Published var setup = SetupMode.initial(.standard)
     var startWatching = {}
 
@@ -108,7 +140,7 @@ extension Preferences {
                 } else if session.last <= previous.now { continue }
                 let content = UNMutableNotificationContent()
                 content.title = session.notificationTitle
-                content.body = options.mask ? session.provider.rawValue + " thread" : session.title
+                content.body = options.mask ? session.provider.rawValue + " thread" : session.fullTitle
                 if options.sound { content.sound = .default }
                 let request = UNNotificationRequest(identifier:session.id,content:content,trigger:nil)
                 UNUserNotificationCenter.current().add(request,withCompletionHandler:nil)
@@ -133,7 +165,6 @@ extension Preferences {
         }
         updateRead([s]) {
             if Navigation.supportsRead(s) { return await Navigation.markRead(s) }
-            if s.sourceUnread == nil { return nil }
             return "Codex hasn’t confirmed this turn’s read state. Refresh to try again."
         }
     }

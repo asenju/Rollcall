@@ -162,6 +162,11 @@ struct ChangeBook: Codable {
         guard !hidden.isEmpty else { return snapshot }
         var copy = snapshot
         copy.sessions.removeAll { hidden.contains($0.id) }
+        for i in copy.sessions.indices {
+            if let parent = copy.sessions[i].parent, hidden.contains(parent.id) {
+                copy.sessions[i].parent = nil
+            }
+        }
         return copy
     }
 
@@ -205,15 +210,35 @@ struct ChangeBook: Codable {
         return changed
     }
     func unread(_ session: Session) -> Bool {
-        // A prior turn's receipt can remain while a new turn is active or quiet.
-        guard !session.ongoing else { return false }
-        if let value = session.sourceUnread { return value }
-        return !session.isAutomation && read[session.id] != session.version && change(session) != nil
+        // A missing receipt says nothing about whether a result has been read.
+        !session.ongoing && session.sourceUnread == true
+    }
+    // Acknowledge the steps that were on screen, never a newer snapshot of the thread.
+    // Leave the global cutoff alone so filtered rows and late receipts can still appear.
+    @discardableResult
+    mutating func reviewProgress(_ displayed:[String:Checkpoint], in sessions:[Session], at now:Date) -> Bool {
+        var changed = false
+        for s in sessions {
+            guard let shown = displayed[s.id], shown.turn == s.turnKey,
+                  s.phase == .running, !s.blocked, !hidden.contains(s.id), !snoozed(s,at:now),
+                  let delta = change(s), delta.steps > 0 else { continue }
+            let current = Checkpoint(s)
+            guard shown.done > current.done - delta.steps,
+                  shown.fingerprint == current.fingerprint ||
+                  (shown.done < current.done && Set(shown.completed ?? []).isSubset(of:current.completed ?? []))
+            else { continue }
+            seen[s.id] = shown
+            changed = true
+        }
+        return changed
     }
     func snoozed(_ s: Session, at now: Date) -> Bool { (snoozes[s.id] ?? .distantPast) > now }
     func change(_ session: Session) -> Change? {
         guard let since else { return nil }
-        if !session.ongoing && session.sourceUnread == false { return nil }
+        if !session.ongoing {
+            if session.sourceUnread == false { return nil }
+            if session.phase != .failed && !unread(session) { return nil }
+        }
         let current = Checkpoint(session)
         let old = seen[session.id]
         if old == nil && session.last <= since { return nil }
@@ -243,20 +268,6 @@ struct ChangeBook: Codable {
             tasks.first { $0.status == "in-progress" }?.title
         return Change(label:description,steps:steps,detail:detail)
     }
-    // Tab totals cover the entire history window, independent of temporary search filters.
-    func recentUnreadCount(_ data:Snapshot, options:Preferences) -> Int {
-        threads(data.sessions,for:"Recent",at:data.now,options:options).lazy.filter(unread).count
-    }
-
-    // A finished checklist alone no longer opens a preview in Recent.
-    func hasRecentPreview(_ session:Session, at now:Date, options:Preferences) -> Bool {
-        guard !options.mask, options.layout != "Compact" else { return false }
-        if session.ready || snoozed(session,at:now) { return true }
-        guard let progress = session.progress else { return false }
-        if options.layout == "Detailed", progress.tasks.contains(where:\.inScope) { return true }
-        return progress.gap(for:session,at:now,minutes:options.staleMinutes) != nil
-    }
-
     // Route by current activity before applying pins or grouping snoozed rows.
     // Going quiet moves a thread out of Now without declaring it finished.
     func threads(_ sessions:[Session], for tab:String, at now:Date, options:Preferences) -> [Session] {

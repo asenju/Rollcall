@@ -78,10 +78,16 @@ final class CodexReader {
         if !full { for id in targets { next.removeValue(forKey:id) } }
         let turns = Dictionary(rows.map { ($0[0],$0) }, uniquingKeysWith: { first,_ in first })
         let ids = Array(turns.keys)
+        // Codex lists some conversations under a parent in its sidebar. Resolve the
+        // title even if the parent did not run today. Older databases lack this link.
+        let attached = try state.query("PRAGMA table_info(threads)").contains { $0[1] == "attached_thread_parent_id" }
+        let parentKey = attached ? "t.attached_thread_parent_id" : "NULL"
         let names = try state.query("""
-          SELECT id, name, cwd, rollout_path, created_at, thread_source FROM threads WHERE archived=0
-          AND source NOT LIKE '%subagent%' AND coalesce(thread_source,'') NOT IN ('subagent','guardian_review')
-          AND id IN (\(ids.map { _ in "?" }.joined(separator:",")))
+          SELECT t.id, t.name, t.cwd, t.rollout_path, t.created_at, t.thread_source, p.id, p.name, p.cwd
+          FROM threads t LEFT JOIN threads p ON p.id=\(parentKey) AND p.id<>t.id AND p.archived=0
+            AND p.source NOT LIKE '%subagent%' AND coalesce(p.thread_source,'') NOT IN ('subagent','guardian_review')
+          WHERE t.archived=0 AND t.source NOT LIKE '%subagent%' AND coalesce(t.thread_source,'') NOT IN ('subagent','guardian_review')
+          AND t.id IN (\(ids.map { _ in "?" }.joined(separator:",")))
         """,ids)
         let sessions = names.compactMap { info -> Session? in
             guard let row = turns[info[0]], let start = Double(row[2]) else { return nil }
@@ -105,6 +111,10 @@ final class CodexReader {
             var session = Session(provider:.codex, key:info[0], title:displayTitle(info[1],provider:.codex,key:info[0]),
                 folder:info[2], start:Date(timeIntervalSince1970:start), last:Date(timeIntervalSince1970:stamp), phase:phase, turnID:row[5],
                 threadStart:Double(info[4]).map { Date(timeIntervalSince1970:$0) }, isAutomation:info[5] == "automation",inputRequest:inputRequest)
+            if !info[6].isEmpty, !info[7].trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+                session.parent = .init(id:Provider.codex.rawValue + info[6],
+                    title:displayTitle(info[7],provider:.codex,key:info[6]), folder:info[8])
+            }
             if phase == .finished {
                 if !force, let old = cache[session.key], old.phase == .finished,
                    old.turnID == session.turnID, old.folder == session.folder, old.last == session.last {

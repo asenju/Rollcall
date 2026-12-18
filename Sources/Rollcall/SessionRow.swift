@@ -38,6 +38,7 @@ struct SessionRow: View {
     @EnvironmentObject private var feed: Feed
     @State private var hovering = false
     private var masked:Bool { feed.options.mask }
+    private var history:Bool { change != nil || feed.tab == "Recent" }
     private var compact:Bool { feed.options.layout == "Compact" }
     private var expanded: Bool { !masked && feed.rows.expanded.contains(session.id) }
     private var preview: Bool { !masked && !feed.rows.collapsed.contains(session.id) && (!compact || expanded) }
@@ -51,6 +52,7 @@ struct SessionRow: View {
     private var steps:[Checklist.Item] {
         session.progress?.tasks.filter(\.inScope) ?? []
     }
+    private var showChecklist:Bool { !masked && (!history || expanded) && !steps.isEmpty }
     private var color:Color {
         if sleeping { return .secondary }
         if session.needsAttention { return .orange }
@@ -102,47 +104,96 @@ struct SessionRow: View {
     private var canOpen:Bool { Navigation.supportsOpen(session) }
 
     var body: some View {
-        VStack(alignment:.leading,spacing:compact && !expanded ? 3 : 6) {
+        let inset:CGFloat = history ? 23 : 0
+        VStack(alignment:.leading,spacing:compact && !expanded ? 3 : history ? 4 : 6) {
             title
-            metadata
-            if let change {
-                Text(change.label + (change.steps > 0 ? " · \(change.steps) \(change.steps == 1 ? "step" : "steps") done" : ""))
-                    .fontWeight(.medium).foregroundStyle(color)
-            }
-            if preview && !steps.isEmpty && (change == nil || expanded) {
+            metadata.padding(.leading,inset)
+            if preview && showChecklist {
                 StepRail(tasks:steps)
                     .help(session.progress?.taskDate.map { "Checklist updated \($0.formatted(date:.abbreviated,time:.shortened))" } ?? "Thread progress")
             }
             if expanded {
                 details
             } else if preview {
-                summary
+                summary.padding(.leading,inset)
             }
         }.font(.system(size:feed.options.largerText == true ? 14 : 12))
-            .padding(.vertical,compact && !expanded ? 8 : 12)
+            .padding(.vertical,compact && !expanded ? 8 : history && !expanded ? 10 : 12)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .contextMenu { if !masked { contextActions } }
-        Divider()
+        Divider().padding(.leading,inset)
     }
+
+    private var finished:Bool { history && session.phase == .finished && !sleeping }
 
     private var title: some View {
         Button { feed.rows.set([session.id],expanded:!expanded) } label: {
             HStack(spacing:7) {
-                Image(systemName:symbol).foregroundStyle(color).font(.system(size:14,weight:.semibold)).accessibilityLabel(status)
+                Image(systemName:finished && unread ? "checkmark.circle.fill" : symbol)
+                    .foregroundStyle(finished ? (unread ? Color.blue : .secondary) : color)
+                    .font(.system(size:14,weight:.semibold))
+                    .frame(width:history ? 16 : nil)
+                    .accessibilityLabel(finished && unread ? "Unread, " + status : status)
                 Text(masked ? (session.isAutomation ? "Private automation" : "Private thread") : session.title)
-                    .font(.system(size:feed.options.largerText == true ? 16 : 14,weight:.semibold))
+                    .font(.system(size:feed.options.largerText == true ? 16 : 14,weight:history && !unread && !session.needsAttention ? .medium : .semibold))
                     .lineLimit(expanded ? 5 : 1).multilineTextAlignment(.leading)
-                if unread { Circle().fill(.blue).frame(width:7,height:7).accessibilityLabel("Unread") }
+                if unread && !finished { Circle().fill(.blue).frame(width:7,height:7).accessibilityLabel("Unread") }
                 Spacer(minLength:2)
-                if !steps.isEmpty && !masked {
+                if showChecklist {
                     let done = steps.filter { $0.status == "done" }.count
                     Text("\(done)/\(steps.count)").monospacedDigit().foregroundStyle(.secondary).fixedSize()
                         .accessibilityLabel("\(done) of \(steps.count) steps done")
                 }
-                if !masked { Image(systemName:expanded ? "chevron.down" : "chevron.right").font(.caption.weight(.medium)) }
+                if !masked {
+                    Image(systemName:expanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.medium)).foregroundStyle(history ? .secondary : Color.primary)
+                }
             }.contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(masked)
+    }
+
+    // Show what changed since the last visit, not the full checklist total.
+    private var historyStatus:String? {
+        if sleeping { return nil }
+        if session.needsAttention || session.phase == .failed || session.phase == .stopped { return status }
+        if session.phase == .quiet { return "Quiet" }
+        if let count = change?.steps, count > 0 {
+            return count == 1 ? "1 step done" : "\(count) steps done"
+        }
+        return nil
+    }
+
+    private var timing: some View {
+        Group {
+            if session.ongoing && session.phase != .quiet, let elapsed = session.elapsed(now) {
+                Text(duration(elapsed))
+            } else { Text(duration(now.timeIntervalSince(session.last)) + " ago") }
+        }.monospacedDigit().fixedSize()
+            .help("Last event \(session.last.formatted(date:.abbreviated,time:.standard))")
+    }
+
+    private var historyInfo: some View {
+        let label = historyStatus
+        let statusColor:Color = session.needsAttention || session.phase == .failed ? color : .secondary
+        return ViewThatFits(in:.horizontal) {
+            HStack(spacing:6) {
+                if session.isAutomation { Text("· Automation") }
+                Text("·")
+                timing
+                if let label {
+                    Text("·")
+                    Text(label).foregroundStyle(statusColor).fontWeight(.medium)
+                }
+            }.fixedSize()
+            HStack(spacing:6) {
+                if session.isAutomation {
+                    Image(systemName:"bolt.fill").help("Automation").accessibilityLabel("Automation")
+                } else { Text("·") }
+                if let label { Text(label).foregroundStyle(statusColor).fontWeight(.medium) }
+                else { timing }
+            }.fixedSize()
+        }
     }
 
     private var metadata: some View {
@@ -157,24 +208,37 @@ struct SessionRow: View {
                     .accessibilityLabel("Open in \(session.provider.rawValue)")
                     .help("Open in \(session.provider.rawValue)")
             } else { Text(session.provider.rawValue).fixedSize() }
-            if session.isAutomation { Text("· Automation").lineLimit(1) }
-            Text("·")
-            Group {
-                if session.ongoing && session.phase != .quiet, let elapsed = session.elapsed(now) {
-                    Text(duration(elapsed))
-                } else { Text(duration(now.timeIntervalSince(session.last)) + " ago") }
-            }.monospacedDigit().fixedSize()
-                .help("Last event \(session.last.formatted(date:.abbreviated,time:.standard))")
-            if change == nil && (!preview || (expanded && session.needsAttention) || (!session.ongoing && !session.ready)) {
-                Text(status).foregroundStyle(color).fontWeight(.medium).lineLimit(1)
+            if history {
+                historyInfo
+            } else {
+                if session.isAutomation { Text("· Automation").lineLimit(1) }
+                Text("·")
+                timing
+                if !preview || (expanded && session.needsAttention) {
+                    Text(status).foregroundStyle(color).fontWeight(.medium).lineLimit(1)
+                }
             }
             Spacer(minLength:0)
             if !masked {
-                if sleeping { Button("Unsnooze") { feed.snooze(session,minutes:nil) }.buttonStyle(TaskLink()) }
+                if history {
+                    ViewThatFits(in:.horizontal) {
+                        threadControls.fixedSize()
+                        if pinned { pinButton.buttonStyle(.plain) }
+                        else { Color.clear.frame(width:0,height:0) }
+                    }.layoutPriority(-1)
+                }
+                if sleeping {
+                    Button { feed.snooze(session,minutes:nil) } label: {
+                        if history && showsReadAction {
+                            Image(systemName:"bell").frame(width:20,height:20).contentShape(Rectangle())
+                        } else { Text("Unsnooze") }
+                    }.buttonStyle(TaskLink()).fixedSize().accessibilityLabel("Unsnooze").help("Unsnooze")
+                }
                 if showsReadAction { markReadButton.buttonStyle(TaskLink()).fixedSize() }
-                threadControls
+                if !history { threadControls }
                 Menu { contextActions } label: { Image(systemName:"ellipsis") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .tint(history ? Color.secondary : feed.options.color)
                     .accessibilityLabel("Thread actions").help("Pin, hide, snooze and more")
             }
         }.foregroundStyle(.secondary).font(.system(size:feed.options.largerText == true ? 13 : 12))
@@ -185,12 +249,14 @@ struct SessionRow: View {
         if let change {
             if let text = change.detail, session.inputRequest == nil || feed.options.showUpdates {
                 if let file = session.outputs.first, text == file.lastPathComponent { fileLink(file) }
-                else { Text(text).lineLimit(2) }
+                else { Text(text).lineLimit(2).foregroundStyle(.primary) }
             }
         } else if session.ready, let file = session.outputs.first, !sleeping {
             fileLink(file)
         } else if sleeping || session.ongoing {
-            if sleeping || session.needsAttention || session.phase == .quiet {
+            if history {
+                if sleeping { Text(detail).foregroundStyle(.secondary) }
+            } else if sleeping || session.needsAttention || session.phase == .quiet {
                 HStack(alignment:.firstTextBaseline,spacing:7) {
                     Text(status).fontWeight(.semibold).foregroundStyle(color).fixedSize()
                     Text(detail).lineLimit(2)
@@ -207,20 +273,26 @@ struct SessionRow: View {
 
     private func fileLink(_ file:URL) -> some View {
         Button { feed.open(file,in:session) } label: {
-            Label(file.lastPathComponent,systemImage:"doc").lineLimit(1).truncationMode(.middle)
+            HStack(spacing:5) {
+                Image(systemName:"doc").font(.callout)
+                Text(file.lastPathComponent).lineLimit(1).truncationMode(.middle)
+            }
         }.buttonStyle(TaskLink()).help("Open \(file.lastPathComponent)")
+    }
+
+    private var pinButton: some View {
+        Button { feed.pin(session) } label: {
+            Image(systemName:pinned ? "pin.fill" : "pin")
+                .foregroundStyle(pinned ? feed.options.color : Color.secondary)
+                .frame(width:22,height:21).contentShape(Rectangle())
+        }.accessibilityLabel(pinned ? "Unpin thread" : "Pin thread")
+            .help(pinned ? "Unpin thread" : "Pin to the top of this list")
     }
 
     private var threadControls: some View {
         HStack(spacing:2) {
             let reveal = hovering || expanded
-            Button { feed.pin(session) } label: {
-                Image(systemName:pinned ? "pin.fill" : "pin")
-                    .foregroundStyle(pinned ? feed.options.color : Color.secondary)
-                    .frame(width:22,height:21).contentShape(Rectangle())
-            }.accessibilityLabel(pinned ? "Unpin thread" : "Pin thread")
-                .help(pinned ? "Unpin thread" : "Pin to the top of this list")
-                .opacity(reveal || pinned ? 1 : 0)
+            pinButton.opacity(reveal || pinned ? 1 : 0)
             Button { feed.hide(session) } label: {
                 Image(systemName:"eye.slash").foregroundStyle(.secondary)
                     .frame(width:22,height:21).contentShape(Rectangle())

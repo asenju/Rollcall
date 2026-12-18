@@ -248,6 +248,15 @@ struct ChangeBook: Codable {
         threads(data.sessions,for:"Recent",at:data.now,options:options).lazy.filter(unread).count
     }
 
+    // A finished checklist alone no longer opens a preview in Recent.
+    func hasRecentPreview(_ session:Session, at now:Date, options:Preferences) -> Bool {
+        guard !options.mask, options.layout != "Compact" else { return false }
+        if session.ready || snoozed(session,at:now) { return true }
+        guard let progress = session.progress else { return false }
+        if options.layout == "Detailed", progress.tasks.contains(where:\.inScope) { return true }
+        return progress.gap(for:session,at:now,minutes:options.staleMinutes) != nil
+    }
+
     // Route by current activity before applying pins or grouping snoozed rows.
     // Going quiet moves a thread out of Now without declaring it finished.
     func threads(_ sessions:[Session], for tab:String, at now:Date, options:Preferences) -> [Session] {

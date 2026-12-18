@@ -146,12 +146,21 @@ struct Panel: View {
         let changes = feed.tab == "Changes"
         let recent = feed.tab == "Recent"
         let ids = Set(visible.map(\.id))
-        let previews = feed.options.layout == "Compact" || feed.options.mask ? Set<String>() : ids
+        let previews = recent
+            ? Set(visible.filter { feed.book.hasRecentPreview($0,at:now,options:feed.options) }.map(\.id))
+            : (feed.options.layout == "Compact" || feed.options.mask ? Set<String>() : ids)
         let collapse = feed.rows.hasOpenRows(ids,previews:previews)
         VStack(spacing:0) {
             HStack {
                 if changes {
-                    Text("While you were away").font(.headline)
+                    let steps = visible.compactMap { feed.book.change($0)?.steps }.reduce(0,+)
+                    VStack(alignment:.leading,spacing:3) {
+                        Text("While you were away").font(.headline).foregroundStyle(.primary)
+                        if let since = feed.book.since {
+                            let time = since.formatted(date:Calendar.current.isDateInToday(since) ? .omitted : .abbreviated,time:.shortened)
+                            Text(steps == 0 ? "Since \(time)" : "\(steps) \(steps == 1 ? "step" : "steps") done since \(time)")
+                        }
+                    }
                     Spacer()
                     Button("Mark Seen") {
                         feed.book.markSeen(visible,at:visible.count == feed.changes.count ? now : nil)
@@ -168,7 +177,7 @@ struct Panel: View {
                     } else if !recent {
                         Text(Snapshot(sessions:visible).nowSummary).lineLimit(1)
                     }
-                    if recent && !automationsOnly {
+                    if recent && !automationsOnly && (source != "All" || !query.isEmpty) {
                         let unread = visible.filter { feed.book.unread($0) }.count
                         Text("\(unread) unread").lineLimit(1).help("\(visible.count) recent threads")
                     }
@@ -193,16 +202,6 @@ struct Panel: View {
                     }.accessibilityLabel(label).help(label).disabled(ids.isEmpty || feed.options.mask)
                 }
             }.buttonStyle(TaskLink()).foregroundStyle(.secondary).font(.callout).padding(.vertical,10)
-            if changes {
-                let steps = visible.compactMap { feed.book.change($0)?.steps }.reduce(0,+)
-                HStack {
-                    Text("\(steps) \(steps == 1 ? "step" : "steps") done · \(visible.count) \(visible.count == 1 ? "thread" : "threads")")
-                    Spacer()
-                    if let since = feed.book.since {
-                        Text("Since \(since.formatted(date:Calendar.current.isDateInToday(since) ? .omitted : .abbreviated,time:.shortened))")
-                    }
-                }.font(.callout).foregroundStyle(.secondary).padding(.bottom,8)
-            }
         }.padding(.horizontal,19)
         ScrollView {
             LazyVStack(alignment:.leading,spacing:0) {

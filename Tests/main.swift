@@ -439,6 +439,29 @@ do {
     print("PASS pin order, unpin, snooze, hide and restore across turns, counts, unread state and restart with legacy pins")
 }
 
+do {
+    var book = ChangeBook()
+    var options = Preferences()
+    var row = orderedExample("recent-preview",nil,-300,-60,.finished)
+    row.progress = SessionProgress(tasks:[.init(title:"Done",status:"done")])
+    func preview() -> Bool { book.hasRecentPreview(row,at:now,options:options) }
+    check(!preview())
+    options.layout = "Detailed"
+    check(preview())
+    options.layout = "Standard"
+    book.snoozes[row.id] = now.addingTimeInterval(60)
+    check(preview())
+    book.snoozes.removeAll()
+    row.outputs = [sandbox.appendingPathComponent("report.md")]
+    check(preview())
+    options.mask = true
+    check(!preview())
+    options.mask = false
+    options.layout = "Compact"
+    check(!preview())
+    print("PASS Recent only counts visible previews for Collapse All")
+}
+
 var disclosure = RowDisclosure()
 let showing: Set<String> = ["running","quiet","board"]
 let defaults: Set<String> = ["running","board"]

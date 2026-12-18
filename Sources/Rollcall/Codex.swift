@@ -174,9 +174,9 @@ final class CodexReader {
         }
         return cache.values.map { session in
             var result = session
-            if let row = receipts[session.key] {
+            if let row = receipts[session.key], row[3] == session.turnID {
                 result.sourceUnread = row[1] == "1"
-                if row[3] == session.turnID, !row[2].isEmpty { result.readRevision = row[2] }
+                if !row[2].isEmpty { result.readRevision = row[2] }
             }
             if let run = inbox[session.key] {
                 result.inboxStamp = run[1] == "PENDING_REVIEW" ? Int64(run[3]) : nil

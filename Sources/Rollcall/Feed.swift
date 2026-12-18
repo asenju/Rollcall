@@ -93,6 +93,8 @@ extension Preferences {
 
     func accept(_ data: Snapshot) {
         if book.since == nil && (!data.sessions.isEmpty || data.warnings.isEmpty) { book.start(data) }
+        var updated = book
+        if updated.reconcile(data.sessions, after:latest?.sessions ?? []) { book = updated }
         if let previous = latest, options.alerts,
            !options.silent(hour:Calendar.current.component(.hour,from:data.now)) {
             let prior = Dictionary(previous.sessions.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })

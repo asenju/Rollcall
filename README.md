@@ -2,6 +2,10 @@
 
 Track local Codex and Claude Code threads from the macOS menu bar. See what’s running, which questions need an answer, and what finished while you were away.
 
+<p align="center">
+  <img src="docs/rollcall.png" width="450" alt="Rollcall with sample threads. Codex needs an answer about release notes while Claude Code tests a checkout fix with two of four steps complete.">
+</p>
+
 ## Install from source
 
 You need macOS 14 or later and Apple’s build tools with Swift 5.9 or later and the macOS 14 SDK or newer. If you don’t have the tools, run `xcode-select --install` in Terminal and finish [Apple’s installation steps](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/).
@@ -21,7 +25,7 @@ The script builds for your Mac, signs the app locally, installs it in `~/Applica
 Click the checkmark in your menu bar. Choose Codex or Claude Code, then click **Start Watching**. If you have no active work, start a local thread in a selected tool. You can revisit setup in **Settings → Sources**.
 
 - **Now** shows active threads and requests for input. Expand a row for the current checklist. If Codex hasn’t reported steps, Rollcall shows recorded tool activity after five minutes by default. Tool activity can include failed attempts.
-- **Changes** summarizes new steps, questions and results since you last marked them seen.
+- **Changes** shows completed steps, blockers, questions and unread results. Reading a result or starting another turn clears the previous update. New progress can bring the thread back.
 - **Recent** shows finished and quiet threads. Select **Automations** to see automation runs directly. **Mark All as Read** applies only to eligible unread runs in the filtered results.
 
 If you use Task Master, enable **Show saved Task Master checklists** in **Settings → Sources**. Rollcall looks for `.taskmaster/tasks/tasks.json` in project folders and shows the saved roadmap in matching threads in Recent and Changes. You can skip this entirely for live thread progress.

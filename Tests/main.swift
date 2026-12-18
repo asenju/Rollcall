@@ -345,6 +345,60 @@ do {
 do {
     var book = ChangeBook()
     let options = Preferences()
+    let since = now.addingTimeInterval(-300)
+    book.start(Snapshot(sessions:[],now:since))
+    var run = older
+    run.turnID = "first"
+    run.progress = SessionProgress(tasks:[.init(title:"Test checkout",status:"in-progress")])
+    func changes() -> [Session] {
+        book.threads([run],for:"Changes",at:now,options:options)
+    }
+    check(changes().isEmpty)
+    run.phase = .finished
+    run.sourceUnread = true
+    check(changes() == [run])
+    run.sourceUnread = false
+    check(changes().isEmpty && !book.unread(run))
+    check(book.threads([run],for:"Recent",at:now,options:options) == [run])
+    run.isAutomation = true
+    check(changes().isEmpty)
+    run.isAutomation = false
+    run.sourceUnread = true
+    let previous = run
+    run.turnID = "follow-up"
+    run.phase = .running
+    check(changes().isEmpty && book.threads([run],for:"Now",at:now,options:options) == [run])
+    run.progress?.tasks = [.init(title:"Earlier step",status:"done"),.init(title:"Retest",status:"in-progress")]
+    book.reconcile([run], after:[previous])
+    check(changes().isEmpty && book.since == since)
+    run.progress?.tasks[1] = .init(title:"Retest",status:"done")
+    check(book.change(run)?.steps == 1)
+    run.phase = .waiting
+    run.inputRequest = "Which version?"
+    check(book.change(run)?.detail == "Which version?")
+    let pending = run
+    run.inputRequest = nil
+    run.phase = .running
+    book.reconcile([run], after:[pending])
+    check(changes().isEmpty)
+    run.progress?.tasks.append(.init(title:"Access needed",status:"blocked"))
+    check(book.change(run)?.label == "Blocked")
+    run.phase = .finished
+    run.sourceUnread = true
+    check(changes() == [run])
+    run.sourceUnread = false
+    book.reconcile([run], after:[])
+    run.sourceUnread = nil
+    let restored = try JSONDecoder().decode(ChangeBook.self,from:JSONEncoder().encode(book))
+    check(restored.change(run) == nil && !restored.unread(run))
+    run.turnID = "third"
+    check(restored.change(run) != nil)
+    print("PASS Changes clears reads, reruns and answered questions but retains subsequent steps, blockers and results")
+}
+
+do {
+    var book = ChangeBook()
+    let options = Preferences()
     var snapshot = Snapshot(sessions:[older,newer,tie],now:now)
     book.start(snapshot)
     book.pins.insert(older.id)
@@ -463,6 +517,9 @@ do {
     check(updated.first { $0.key == "d" }?.sourceUnread == false)
     check(updated.first { $0.key == "d" }?.readRevision == "seen")
     check(updated.first { $0.key == "b" }?.phase == .running)
+    try database("state_5","UPDATE thread_read_receipts SET first_unread_turn=NULL WHERE thread_id='b';")
+    let staleRead = try codex.read(now).first { $0.key == "b" }
+    check(staleRead != nil && staleRead?.sourceUnread == nil && staleRead?.readRevision == nil)
     try put(".claude/projects/folder/signal.jsonl",
         #"{"type":"assistant","cwd":"\#(project.path)","timestamp":"\#(at(-1))","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"[PDF](Review%20(1).pdf)"}]}}"# + "\n")
     try put("Library/Application Support/Claude/claude-code-sessions/a/b/local_signal.json",

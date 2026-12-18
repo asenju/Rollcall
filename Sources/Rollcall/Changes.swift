@@ -186,6 +186,24 @@ struct ChangeBook: Codable {
         read[session.id] = session.version
         markSeen([session])
     }
+    // A follow-up can inherit completed tasks. Count only work after the handoff,
+    // without advancing the global "While you were away" time or writing to a provider.
+    @discardableResult
+    mutating func reconcile(_ sessions:[Session], after previous:[Session]) -> Bool {
+        let prior = Dictionary(previous.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
+        var changed = false
+        for s in sessions {
+            if !s.ongoing && s.sourceUnread == false {
+                guard seen[s.id]?.version != s.version else { continue }
+            } else {
+                guard s.phase == .running, !s.blocked, let old = prior[s.id],
+                      old.turnKey != s.turnKey || old.phase == .waiting else { continue }
+            }
+            seen[s.id] = Checkpoint(s)
+            changed = true
+        }
+        return changed
+    }
     func unread(_ session: Session) -> Bool {
         // A prior turn's receipt can remain while a new turn is active or quiet.
         guard !session.ongoing else { return false }
@@ -195,11 +213,14 @@ struct ChangeBook: Codable {
     func snoozed(_ s: Session, at now: Date) -> Bool { (snoozes[s.id] ?? .distantPast) > now }
     func change(_ session: Session) -> Change? {
         guard let since else { return nil }
+        if !session.ongoing && session.sourceUnread == false { return nil }
         let current = Checkpoint(session)
         let old = seen[session.id]
         if old == nil && session.last <= since { return nil }
         let sameTurn = old?.turn == current.turn
         let steps = max(0,current.done - (sameTurn ? old?.done ?? 0 : 0))
+        // Now already shows starts, resumes and edits to the plan.
+        if session.phase == .running && !session.blocked && steps == 0 { return nil }
         let description: String
         if !sameTurn || old?.version != current.version || old?.request != current.request {
             switch session.phase {
@@ -208,11 +229,11 @@ struct ChangeBook: Codable {
             case .failed: description = "Failed"
             case .waiting: description = "Needs your input"
             case .quiet: description = "Went quiet"
-            case .running: description = session.needsAttention ? "Blocked" : sameTurn ? "Resumed" : "Started"
+            case .running: description = session.blocked ? "Blocked" : "Progress"
             }
         } else if session.ongoing && current.fingerprint != nil && old?.fingerprint != current.fingerprint {
             if session.phase == .waiting { description = "Needs your input" }
-            else { description = session.blockedRun ? "Blocked" : old?.fingerprint == nil ? "Checklist added" : "Checklist updated" }
+            else { description = session.blockedRun ? "Blocked" : "Progress" }
         } else { return nil }
         let before = Set(sameTurn ? (old?.completed ?? []) : [])
         let tasks = session.progress?.tasks ?? []

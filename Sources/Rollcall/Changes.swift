@@ -14,6 +14,7 @@ struct SourceSelection {
     var codex: Bool
     var claude: Bool
     var projects: Bool
+    var needsAlert: Bool
     let foundCodex: Bool
     let foundClaude: Bool
 
@@ -25,6 +26,7 @@ struct SourceSelection {
         codex = mode == .firstRun ? foundCodex : options.showCodex
         claude = mode == .firstRun ? foundClaude : options.showClaude
         projects = mode == .review && options.showProjects
+        needsAlert = options.alerts && options.needsAlert
     }
 
     func applying(to options: Preferences) -> Preferences {
@@ -32,6 +34,18 @@ struct SourceSelection {
         result.showCodex = codex
         result.showClaude = claude
         result.showProjects = projects
+        guard needsAlert != (options.alerts && options.needsAlert) else { return result }
+        if needsAlert {
+            result.needsAlert = true
+            // Start with this alert only. Feed turns alerts on once macOS allows them.
+            if !options.alerts {
+                result.finishAlert = false
+                result.failureAlert = false
+                result.quietAlert = false
+            }
+        } else if options.finishAlert || options.failureAlert || options.quietAlert {
+            result.needsAlert = false
+        } else { result.alerts = false }
         return result
     }
 }
@@ -147,6 +161,8 @@ struct ChangeBook: Codable {
     private var pinOrder: [String]?
     private var hiddenIDs: Set<String>?
     var hidden: Set<String> { hiddenIDs ?? [] }
+    // When Rollcall first followed Claude. Earlier finishes never count as unread.
+    private(set) var claudeSince: Date?
 
     mutating func togglePin(_ id:String) {
         var order = pinOrder ?? []
@@ -183,6 +199,10 @@ struct ChangeBook: Codable {
         guard since == nil else { return }
         markSeen(snapshot.sessions, at:snapshot.now)
     }
+    mutating func followClaude(_ snapshot: Snapshot) {
+        claudeSince = snapshot.now
+        markSeen(snapshot.sessions.filter { $0.provider == .claude && $0.phase == .finished })
+    }
     mutating func markSeen(_ sessions:[Session], at time: Date? = nil) {
         if let time {
             since = time
@@ -216,22 +236,37 @@ struct ChangeBook: Codable {
     }
     func unread(_ session: Session) -> Bool {
         // A missing receipt says nothing about whether a result has been read.
-        !session.ongoing && session.sourceUnread == true
+        !session.ongoing && session.sourceUnread == true || unseenFinish(session)
     }
-    // Acknowledge the steps that were on screen, never a newer snapshot of the thread.
+    // Claude has no receipts, so its finishes stay unread until they are seen here. Compare
+    // times, because a long turn's start can be unknown after a restart.
+    private func unseenFinish(_ session: Session) -> Bool {
+        guard session.provider == .claude, session.phase == .finished, let claudeSince else { return false }
+        guard let old = seen[session.id] else { return session.last > claudeSince }
+        return old.phase != session.phase.rawValue || old.date < session.last
+    }
+    // Questions, blockers, failures and Codex results stay until they are dealt with.
+    func clearsWhenSeen(_ session: Session) -> Bool {
+        session.phase == .running && !session.blocked || unseenFinish(session)
+    }
+    // Acknowledge the steps and finishes that were on screen, never a newer snapshot of the thread.
     // Leave the global cutoff alone so filtered rows and late receipts can still appear.
     @discardableResult
     mutating func reviewProgress(_ displayed:[String:Checkpoint], in sessions:[Session], at now:Date) -> Bool {
         var changed = false
         for s in sessions {
             guard let shown = displayed[s.id], shown.turn == s.turnKey,
-                  s.phase == .running, !s.blocked, !hidden.contains(s.id), !snoozed(s,at:now),
-                  let delta = change(s), delta.steps > 0 else { continue }
+                  clearsWhenSeen(s), !hidden.contains(s.id), !snoozed(s,at:now),
+                  let delta = change(s) else { continue }
             let current = Checkpoint(s)
-            guard shown.done > current.done - delta.steps,
-                  shown.fingerprint == current.fingerprint ||
-                  (shown.done < current.done && Set(shown.completed ?? []).isSubset(of:current.completed ?? []))
-            else { continue }
+            if s.phase == .finished {
+                guard shown.version == current.version else { continue }
+            } else {
+                guard shown.done > current.done - delta.steps,
+                      shown.fingerprint == current.fingerprint ||
+                      (shown.done < current.done && Set(shown.completed ?? []).isSubset(of:current.completed ?? []))
+                else { continue }
+            }
             seen[s.id] = shown
             changed = true
         }
@@ -246,7 +281,8 @@ struct ChangeBook: Codable {
         }
         let current = Checkpoint(session)
         let old = seen[session.id]
-        if old == nil && session.last <= since { return nil }
+        // A finish held back for subagents can be older than the last Mark Seen.
+        if old == nil && session.last <= since && !unseenFinish(session) { return nil }
         let sameTurn = old?.turn == current.turn
         let steps = max(0,current.done - (sameTurn ? old?.done ?? 0 : 0))
         // Now already shows starts, resumes and edits to the plan.

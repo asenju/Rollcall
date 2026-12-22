@@ -67,9 +67,9 @@ extension Preferences {
 
     func viewedProgress(_ session:Session) {
         guard panelVisible, tab == "Changes", !settings, !options.mask,
-              session.phase == .running, !session.blocked else { return }
+              book.clearsWhenSeen(session) else { return }
         // Keep the first view of this turn. More steps can arrive before the tab closes.
-        if displayedSteps[session.id]?.turn != session.turnKey {
+        if displayedSteps[session.id]?.turn != session.turnKey || session.phase == .finished {
             displayedSteps[session.id] = Checkpoint(session)
         }
     }
@@ -84,9 +84,11 @@ extension Preferences {
 
     func finishSetup(_ selection: SourceSelection) {
         let firstRun = setup == .firstRun
+        let turnOnAlerts = selection.needsAlert && !options.alerts
         options = selection.applying(to:options)
         setup = nil
         settings = false
+        if turnOnAlerts { requestAlerts(true) }
         if firstRun { startWatching() }
     }
     @Published var options: Preferences {
@@ -125,6 +127,7 @@ extension Preferences {
 
     func accept(_ data: Snapshot) {
         if book.since == nil && (!data.sessions.isEmpty || data.warnings.isEmpty) { book.start(data) }
+        if book.claudeSince == nil && options.showClaude { book.followClaude(data) }
         var updated = book
         if updated.reconcile(data.sessions, after:latest?.sessions ?? []) { book = updated }
         if let previous = latest, options.alerts,
@@ -149,12 +152,16 @@ extension Preferences {
         latest = data
     }
 
+    static let alertsRefused = "Allow Rollcall in System Settings → Notifications to receive alerts."
+    func allowAlerts() async -> Bool {
+        (try? await UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound])) ?? false
+    }
     func requestAlerts(_ enable: Bool) {
         if !enable { options.alerts = false; return }
         Task {
-            let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options:[.alert,.sound])) ?? false
+            let allowed = await allowAlerts()
             options.alerts = allowed
-            if !allowed { error = "Allow Rollcall in System Settings → Notifications to receive alerts." }
+            if !allowed { error = Self.alertsRefused }
         }
     }
 

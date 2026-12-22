@@ -37,6 +37,10 @@ struct SessionRow: View {
     let change: Change?
     @EnvironmentObject private var feed: Feed
     @State private var hovering = false
+    @FocusState private var focused:Bool
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    // Row controls stay out of sight until a pointer, the keyboard or VoiceOver needs them.
+    private var reveal:Bool { hovering || expanded || focused || voiceOver }
     private var masked:Bool { feed.options.mask }
     private var recent:Bool { feed.tab == "Recent" }
     private var history:Bool { change != nil || recent }
@@ -121,13 +125,13 @@ struct SessionRow: View {
         }.font(.system(size:feed.options.largerText == true ? 14 : 12))
             .padding(.vertical,compact && !expanded ? 8 : history && !expanded ? 10 : 12)
             .background {
-                if feed.panelVisible, !masked, session.phase == .running, !session.blocked,
-                   let change, change.steps > 0 {
+                if feed.panelVisible, !masked, change != nil, feed.book.clearsWhenSeen(session) {
                     progressVisibility
                 }
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
+            .focused($focused)
             .contextMenu { if !masked { contextActions } }
         Divider().padding(.leading,inset)
     }
@@ -139,7 +143,7 @@ struct SessionRow: View {
             let viewport = proxy.bounds(of:.scrollView) ?? .zero
             let visible = proxy.size.height > 0 && viewport.minY <= 1 &&
                 viewport.maxY >= min(proxy.size.height, 80) - 1
-            Color.clear.task(id:visible ? session.turnKey : nil) {
+            Color.clear.task(id:visible ? session.version : nil) {
                 guard visible else { return }
                 do { try await Task.sleep(for:.milliseconds(800)) } catch { return }
                 feed.viewedProgress(session)
@@ -271,7 +275,7 @@ struct SessionRow: View {
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .tint(history ? Color.secondary : feed.options.color)
                     .accessibilityLabel("Thread actions").help("Pin, hide, snooze and more")
-                    .opacity(!recent || hovering || expanded ? 1 : 0)
+                    .opacity(!recent || reveal ? 1 : 0)
             }
         }.foregroundStyle(.secondary).font(.system(size:feed.options.largerText == true ? 13 : 12))
     }
@@ -323,7 +327,6 @@ struct SessionRow: View {
 
     private var threadControls: some View {
         HStack(spacing:2) {
-            let reveal = hovering || expanded
             pinButton.opacity(reveal || pinned ? 1 : 0)
             Button { feed.hide(session) } label: {
                 Image(systemName:"eye.slash").foregroundStyle(.secondary)

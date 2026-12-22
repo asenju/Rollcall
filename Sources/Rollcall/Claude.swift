@@ -108,6 +108,8 @@ struct ClaudeLog {
                 } else { phase = .running }
             case "result": phase = e.subtype == "success" ? .finished : .failed
             case "system" where ["turn_duration","stop_hook_summary"].contains(e.subtype ?? ""):
+                // Logged after the reply. The finish keeps the time of the reply.
+                if phase == .finished { continue }
                 if phase != .waiting { phase = .finished }
             case "progress" where phase == .running: break
             default: continue
@@ -151,11 +153,11 @@ final class ClaudeReader {
         }
     }
     // The parent log is silent while subagents work. Their file times show activity,
-    // so their contents stay unread. Keep a time that still proves activity, and look
-    // for new writes every 15 seconds after that.
+    // so their contents stay unread. Keep a time that still proves activity. Look again
+    // as soon as it doesn't, and every 15 seconds after that.
     private func subagentActivity(_ log:URL, at now:Date) -> Date {
         if let old = subagents[log], now.timeIntervalSince(old.newest) <= Session.quietAfter ||
-            now.timeIntervalSince(old.checked) < 15 { return old.newest }
+            now.timeIntervalSince(old.checked) < 15 && old.checked.timeIntervalSince(old.newest) > Session.quietAfter { return old.newest }
         let folder = log.deletingPathExtension().appendingPathComponent("subagents")
         let files = fm.enumerator(at:folder,includingPropertiesForKeys:[.contentModificationDateKey],options:.skipsHiddenFiles)
         var newest = Date.distantPast
@@ -232,11 +234,15 @@ final class ClaudeReader {
             let start = log.start ?? d?.latestUserFrameAt.map { Date(timeIntervalSince1970:$0/1000) }
             let title = displayTitle(d?.title ?? log.title, provider:.claude,key:id)
             let folder = d?.originCwd ?? d?.cwd ?? log.folder
-            let outputs = log.phase == .finished ? log.outputs.compactMap { Deliverables.validated($0,folder:folder) } : []
+            let ended = log.phase == .finished
             let silent = log.phase == .running && now.timeIntervalSince(log.last) > Session.quietAfter
-            let last = silent ? max(log.last,subagentActivity(file,at:now)) : log.last
+            let activity = ended || silent ? subagentActivity(file,at:now) : .distantPast
+            let last = max(log.last,activity)
+            // A turn can end while its subagents keep working. It finishes when they go quiet.
+            let phase = ended && now.timeIntervalSince(activity) <= Session.quietAfter ? .running : log.phase
+            let outputs = phase == .finished ? log.outputs.compactMap { Deliverables.validated($0,folder:folder) } : []
             result.append(Session(provider:.claude, key:id,title:title,folder:folder,
-                start:start, last:last, phase:log.phase, threadStart:d?.threadStart ?? log.fileCreated,
+                start:start, last:last, phase:phase, threadStart:d?.threadStart ?? log.fileCreated,
                 outputs:outputs, desktopID:d?.sessionId,inputRequest:log.phase == .waiting ? log.request : nil,
                 openCall:!log.openCalls.isEmpty))
         }
@@ -244,10 +250,11 @@ final class ClaudeReader {
         for (id,d) in metadata where d.isArchived != true {
             guard let stamp = d.lastActivityAt else { continue }
             let user = d.latestUserFrameAt ?? 0
-            let ended = (d.lastTurnEdgeAt ?? 0) > user && user > 0
+            let edge = d.lastTurnEdgeAt ?? 0
+            let ended = edge > user && user > 0
             result.append(Session(provider:.claude, key:id, title:displayTitle(d.title,provider:.claude,key:id),
                 folder:d.originCwd ?? d.cwd ?? "", start:user > 0 ? Date(timeIntervalSince1970:user/1000) : nil,
-                last:Date(timeIntervalSince1970:stamp/1000),phase:ended ? .finished : .quiet,threadStart:d.threadStart,
+                last:Date(timeIntervalSince1970:(ended ? edge : stamp)/1000),phase:ended ? .finished : .quiet,threadStart:d.threadStart,
                 desktopID:d.sessionId))
         }
         return result

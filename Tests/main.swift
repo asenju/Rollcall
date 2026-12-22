@@ -413,6 +413,10 @@ do {
     automation.isAutomation = true
     let unknown = [cli,desktop,result]
     check(book.threads(unknown,for:"Recent",at:now,options:options).count == unknown.count)
+    // Finishes stay out of Changes until Rollcall starts following Claude.
+    check(!unknown.contains(where:book.unread))
+    check(book.threads(unknown,for:"Changes",at:now,options:options).isEmpty)
+    book.followClaude(Snapshot(sessions:unknown,now:now))
     check(!unknown.contains(where:book.unread))
     check(book.threads(unknown,for:"Changes",at:now,options:options).isEmpty)
     check(book.change(automation) == nil && !book.unread(automation))
@@ -425,6 +429,89 @@ do {
         check(book.change(desktop) != nil && !book.unread(desktop))
     }
     print("PASS Only confirmed unread finishes count. Unknown results stay in Recent, failures and questions remain visible.")
+}
+
+do {
+    func claude(_ key:String,_ started:Int,_ last:Int,_ phase:Phase = .finished) -> Session {
+        Session(provider:.claude,key:key,title:key,folder:"",start:now.addingTimeInterval(Double(started)),
+                last:now.addingTimeInterval(Double(last)),phase:phase)
+    }
+    func moment(_ seconds:Int) -> Date { now.addingTimeInterval(Double(seconds)) }
+    func restarted(_ book:ChangeBook) throws -> ChangeBook {
+        try JSONDecoder().decode(ChangeBook.self,from:JSONEncoder().encode(book))
+    }
+    let before = claude("before",-900,-700)
+    let active = claude("active",-800,-601,.running)
+    var book = ChangeBook()
+    book.start(Snapshot(sessions:[before,active],now:moment(-600)))
+    book.followClaude(Snapshot(sessions:[before,active],now:moment(-600)))
+    func keys(_ sessions:[Session],_ seconds:Int = 0) -> [String] {
+        book.threads(sessions,for:"Changes",at:moment(seconds),options:Preferences()).map(\.key)
+    }
+
+    // A thread that ended before setup isn't news, even if its log turns up later.
+    check(keys([before,claude("found later",-900,-650)]).isEmpty && !book.unread(before))
+    let ended = claude("active",-800,-300)
+    check(keys([ended]) == ["active"] && book.unread(ended) && book.change(ended)?.label == "Finished")
+    // Subagents can go silent just before setup, so the finish carries an earlier time.
+    check(keys([claude("active",-800,-601)]) == ["active"])
+
+    // Only a finish that was on screen is cleared, and a restart keeps both states.
+    let other = claude("other",-500,-250)
+    let shown = [ended.id:Checkpoint(ended)]
+    check(!book.reviewProgress([ended.id:Checkpoint(active)],in:[ended],at:now))
+    check(book.clearsWhenSeen(ended) && book.reviewProgress(shown,in:[ended,other],at:now))
+    check(!book.reviewProgress(shown,in:[ended,other],at:now) && !book.clearsWhenSeen(ended))
+    check(keys([ended,other]) == ["other"] && !book.unread(ended))
+    book = try restarted(book)
+    check(keys([ended,other]) == ["other"])
+    // The prompt of a long turn can be missing from the part of the log read after a restart.
+    let unknownStart = Session(provider:.claude,key:"active",title:"",folder:"",start:nil,last:ended.last,phase:.finished)
+    check(keys([unknownStart]).isEmpty && !book.unread(unknownStart))
+
+    // Resuming moves the thread to Now. Its next finish counts again, seen or not.
+    for previous in [ended,other] {
+        let again = claude(previous.key,-100,-90,.running)
+        book.reconcile([again],after:[previous])
+        check(keys([again]).isEmpty)
+        let second = claude(previous.key,-100,-50)
+        check(!book.reviewProgress([previous.id:Checkpoint(previous)],in:[second],at:now))
+        check(keys([second]) == [previous.key])
+    }
+    // Work can also continue in the same turn, such as after a stop hook.
+    book.markSeen([ended])
+    check(keys([claude("active",-800,-200)]) == ["active"])
+
+    // Snoozed and hidden finishes wait, even when Mark Seen clears the rest.
+    let snoozed = claude("snoozed",-400,-200), hidden = claude("hidden",-400,-210)
+    book.snoozes[snoozed.id] = moment(60)
+    book.setHidden(hidden.id,true)
+    let all = Snapshot(sessions:[snoozed,hidden,other],now:now)
+    check(keys(book.visible(all).sessions) == ["other"])
+    check(!book.reviewProgress([snoozed.id:Checkpoint(snoozed),hidden.id:Checkpoint(hidden)],in:all.sessions,at:now))
+    book.markSeen([other],at:now)
+    check(keys(book.visible(all).sessions).isEmpty)
+    book = try restarted(book)
+    check(keys(book.visible(all).sessions,61) == ["snoozed"])
+    book.setHidden(hidden.id,false)
+    check(keys(all.sessions,61) == ["snoozed","hidden"])
+    book.markSeen([snoozed,hidden])
+    check(keys(all.sessions,61).isEmpty)
+
+    // Updating Rollcall must not fill Changes with finishes from before the update.
+    var updated = ChangeBook()
+    updated.start(Snapshot(sessions:[active],now:moment(-600)))
+    let saved = try JSONEncoder().encode(updated)
+    check(!String(decoding:saved,as:UTF8.self).contains("claudeSince"))
+    updated = try JSONDecoder().decode(ChangeBook.self,from:saved)
+    updated.followClaude(Snapshot(sessions:[ended,other],now:moment(-200)))
+    check(updated.since == moment(-600) && updated.change(ended) == nil && updated.change(other) == nil)
+    check(updated.change(claude("other",-190,-100)) != nil)
+
+    // Codex still needs its own receipt.
+    let codexEnd = orderedExample("codex-end",-400,-300,-100,.finished)
+    check(!book.unread(codexEnd) && book.change(codexEnd) == nil && !book.clearsWhenSeen(codexEnd))
+    print("PASS finished Claude threads show in Changes until seen, across setup, updates, restarts, resumes, snoozing and hiding")
 }
 
 do {
@@ -614,6 +701,10 @@ do {
     let matched = desktopSessions.first { $0.key == "signal" }
     check(matched?.desktopID == "local_signal" && matched?.outputs.map(\.path) == [document.path])
     check(desktopSessions.first { $0.key == "noLog" }?.desktopID == "local_noLog")
+    try put("Library/Application Support/Claude/claude-code-sessions/a/b/local_noLog.json",
+        #"{"cliSessionId":"noLog","sessionId":"local_noLog","latestUserFrameAt":\#((stamp-90)*1000),"lastTurnEdgeAt":\#((stamp-60)*1000),"lastActivityAt":\#(stamp*1000)}"#)
+    let endedRecord = try claude.read(now,force:true).first { $0.key == "noLog" }
+    check(endedRecord?.phase == .finished && endedRecord?.last == Date(timeIntervalSince1970:Double(stamp-60)))
     let inboxFolder = sandbox.appendingPathComponent(".codex/sqlite")
     try fm.createDirectory(at:inboxFolder,withIntermediateDirectories:true)
     func inboxSQL(_ sql: String) {
@@ -813,6 +904,22 @@ do {
     firstRun.claude = false
     let saved = firstRun.applying(to:prefs)
     check(saved.showCodex && !saved.showClaude && !saved.showProjects && saved.theme == "Light")
+    // The setup switch starts off, adds only the needs-input alert and keeps alerts chosen in Settings.
+    check(!firstRun.needsAlert && !saved.alerts && saved.finishAlert)
+    firstRun.needsAlert = true
+    var alerted = firstRun.applying(to:prefs)
+    check(!alerted.alerts)
+    alerted.alerts = true
+    check(alerted.alert(.waiting) && ![Phase.finished,.failed,.quiet].contains(where:alerted.alert))
+    var alertReview = SourceSelection(alerted,mode:.review,root:sandbox)
+    check(alertReview.needsAlert && alertReview.applying(to:alerted) == alerted)
+    alertReview.needsAlert = false
+    check(!alertReview.applying(to:alerted).alerts)
+    alerted.finishAlert = true
+    let finishOnly = alertReview.applying(to:alerted)
+    check(finishOnly.alert(.finished) && !finishOnly.alert(.waiting))
+    alertReview.needsAlert = true
+    check(alertReview.applying(to:finishOnly) == alerted)
     // A board outside the standard workspaces is discoverable only through Codex roots.
     let known = sandbox.appendingPathComponent("other-workspace")
     try put("other-workspace/.taskmaster/tasks/tasks.json",#"{"tasks":[{"title":"Codex only","status":"pending"}]}"#)
@@ -974,6 +1081,45 @@ do {
     check(found("agents").alertPhase(at:now) == .running)
     let resumed = try ClaudeReader(home:home).read(now.addingTimeInterval(-350)).first { $0.key == "permission" }!
     check(resumed.silence(at:now.addingTimeInterval(-350)) == nil && resumed.alertPhase(at:now.addingTimeInterval(-350)) == .running)
+    // A turn can end while its subagents keep working. It isn't finished until they go quiet.
+    func ending(_ seconds:Int) -> String { event(seconds,"assistant",#"{"id":"end","stop_reason":"end_turn"}"#) }
+    for key in ["between","after","handedBack","alone"] {
+        try put("Waits/.claude/projects/sample/\(key).jsonl",prompt + ending(-20))
+    }
+    try subagent("between","agent-1",-190)
+    try subagent("between","agent-2",-30)
+    try subagent("after","agent-1",-5)
+    try subagent("handedBack","agent-1",-400)
+    let turns = try ClaudeReader(home:home).read(now)
+    func turn(_ key:String) -> Session { turns.first { $0.key == key }! }
+    for key in ["between","after"] {
+        check(turn(key).phase == .running && turn(key).alertPhase(at:now) == .running && turn(key).effective(at:now)?.phase == .running)
+        check(book.change(turn(key)) == nil)
+    }
+    for key in ["handedBack","alone"] {
+        check(turn(key).phase == .finished && turn(key).last == turn("alone").last)
+    }
+    let holding = ClaudeReader(home:home)
+    func expect(_ key:String,_ phase:Phase,after seconds:Int,last:Int) throws {
+        let s = try holding.read(now.addingTimeInterval(Double(seconds))).first { $0.key == key }!
+        check(s.phase == phase && abs(s.last.timeIntervalSince(now) - Double(last)) < 1)
+    }
+    try expect("between",.running,after:145,last:-20)
+    // A write between two looks counts, however recent the last look was.
+    try subagent("between","agent-1",148)
+    try expect("between",.running,after:152,last:148)
+    try expect("between",.running,after:327,last:148)
+    try expect("between",.finished,after:329,last:148)
+    book.followClaude(Snapshot(now:now))
+    let quietEnd = try holding.read(now.addingTimeInterval(340)).first { $0.key == "between" }!
+    check(quietEnd.alertPhase(at:now.addingTimeInterval(340)) == .finished && book.change(quietEnd)?.label == "Finished")
+    // Notes that Claude logs after the reply don't make it a new finish.
+    let bookkeeping = #"{"type":"system","subtype":"turn_duration","timestamp":"\#(at(-10))"}"# + "\n"
+    try put("Waits/.claude/projects/sample/alone.jsonl",prompt + ending(-20) + bookkeeping)
+    check(try ClaudeReader(home:home).read(now).first { $0.key == "alone" }?.last == turn("alone").last)
+    try put("Waits/.claude/projects/sample/alone.jsonl",prompt + bookkeeping)
+    check(try ClaudeReader(home:home).read(now).first { $0.key == "alone" }?.phase == .finished)
+
     snapshot.sessions = try ClaudeReader(home:home).read(now.addingTimeInterval(13*3600)).compactMap { $0.effective(at:now.addingTimeInterval(13*3600)) }
     check(snapshot.live.isEmpty)
     print("PASS unanswered Claude tool calls and active subagents stay in Now, abandoned and quiet threads leave, Codex unchanged")

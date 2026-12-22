@@ -27,10 +27,10 @@ To update, get the latest source and run `./install.sh` again. The installer upd
 
 ## Start watching
 
-Click the checkmark in your menu bar. Choose Codex or Claude Code, then click **Start Watching**. If you have no active work, start a local thread in a selected tool. You can revisit setup in **Settings → Sources**.
+Click the checkmark in your menu bar. Choose Codex or Claude Code, then click **Start Watching**. Turn on **Tell me when a thread needs me** if you want a notification when a thread asks a question or is blocked. You can choose other alerts in **Settings → Alerts**. If you have no active work, start a local thread in a selected tool. You can revisit setup in **Settings → Sources**.
 
 - **Now** shows active threads and requests for input. Expand a row for the current checklist. If Codex hasn’t reported steps, Rollcall shows recorded tool activity after five minutes by default. Tool activity can include failed attempts.
-- **Changes** shows completed steps, blockers, questions, failures and confirmed unread results. When you switch tabs or close the menu, Rollcall clears the steps you saw. New steps and rows you haven’t seen stay in Changes.
+- **Changes** shows completed steps, blockers, questions, failures and unread results. Rollcall can’t tell whether you’ve read a Claude thread, so a finished one stays in Changes until you see it there. When you switch tabs or close the menu, Rollcall clears the steps and finished Claude threads you saw. New steps and rows you haven’t seen stay in Changes.
 - **Recent** lists finished and quiet threads regardless of read status. Expand a thread to see its checklist and files. Select **Automations** to see automation runs. **Mark All as Read** applies only to eligible runs in those results.
 
 <p align="center">

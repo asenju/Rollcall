@@ -84,7 +84,7 @@ struct PreferencesView: View {
             number("Snooze for",$feed.options.snoozeMinutes,[5,15,30,60]," min")
         } header: { Text("Thread list")
         } footer: {
-            Text("Now shows running threads and requests for input. Finished threads move to Recent. After three minutes without activity, a thread moves to Recent as Quiet and returns to Now when work resumes. A Claude thread with an unanswered tool call stays in Now for up to 12 hours because it may need permission.")
+            Text("Now shows running threads and requests for input. Finished threads move to Recent. After three minutes without activity, a thread moves to Recent as Quiet and returns to Now when work resumes. A Claude thread with an unanswered tool call stays in Now for up to 12 hours because it may need permission. A Claude thread counts as finished once its subagents have been quiet for three minutes.")
         }
         Section {
             number("Flag a stale checklist after",$feed.options.staleMinutes,[3,5,10,15,30]," min")
@@ -93,7 +93,7 @@ struct PreferencesView: View {
             Text("When a checklist is missing or stale, expand the thread to see recent tool activity. Only reported steps count toward completion.")
         }
         Section("While you were away") {
-            Text("When you leave Changes, Rollcall clears the steps you saw. Questions, blockers, failures and confirmed unread results stay until you address them or choose Mark Seen. Mark Read also updates supported Codex threads and automations. Recent keeps your history regardless of read status.")
+            Text("When you leave Changes, Rollcall clears the steps and finished Claude threads you saw. Questions, blockers, failures and unread Codex results stay until you address them or choose Mark Seen. Mark Read also updates supported Codex threads and automations. Recent keeps your history regardless of read status.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
     }
@@ -125,13 +125,13 @@ struct PreferencesView: View {
             Toggle("Codex",isOn:$feed.options.showCodex)
             if p.showCodex {
                 LabeledContent("Codex threads",value:status(.codex))
-                LabeledContent("Checklist hook",value:hookInstalled ? "Configured" : "Not found")
+                if hookInstalled { LabeledContent("Checklist hook",value:"Configured") }
             }
             Toggle("Claude Code",isOn:$feed.options.showClaude)
             if p.showClaude { LabeledContent("Claude threads",value:status(.claude)) }
         } header: { Text("On this Mac")
         } footer: {
-            Text("Rollcall reads local activity, explicit checklists, visible updates and document links in final replies. It stores change counts and identifiers locally. Manage hook trust in Codex Settings.")
+            Text("Rollcall reads local activity, explicit checklists, visible updates and document links in final replies. It stores change counts and identifiers locally." + (p.showCodex && hookInstalled ? " Manage hook trust in Codex Settings." : ""))
         }
         Section {
             Toggle("Show saved Task Master checklists",isOn:$feed.options.showProjects)

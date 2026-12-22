@@ -1,13 +1,14 @@
 import Foundation
 
 // Decode activity fields only. Never retain prompts, tool arguments, results, or response text.
-private struct Tool: Decodable { let type, name: String? }
+private struct Tool: Decodable { let type, name, id, tool_use_id: String? }
 private struct Message: Decodable {
-    let stop_reason: String?
+    let id, stop_reason: String?
     let tools: [Tool]
-    enum CodingKeys: String, CodingKey { case stop_reason, content }
+    enum CodingKeys: String, CodingKey { case id, stop_reason, content }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy:CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey:.id)
         stop_reason = try c.decodeIfPresent(String.self, forKey:.stop_reason)
         tools = (try? c.decode([Tool].self,forKey:.content)) ?? []
     }
@@ -50,6 +51,9 @@ struct ClaudeLog {
     var last = Date.distantPast
     var phase = Phase.quiet
     var request: String?
+    // IDs of the latest message's tool calls that have no result yet.
+    var openCalls = Set<String>()
+    var messageID: String?
     var folder = "", title = ""
     var outputs: [URL] = []
     private static let decoder = JSONDecoder()
@@ -81,11 +85,16 @@ struct ClaudeLog {
             guard let raw = e.timestamp, let date = Self.iso.date(from:raw) ?? Self.whole.date(from:raw), date >= last else { continue }
             switch e.type {
             case "user" where e.isMeta != true:
-                if e.message?.tools.contains(where:{ $0.type == "tool_result" }) != true { start = date }
+                let results = e.message?.tools.filter { $0.type == "tool_result" } ?? []
+                if results.isEmpty { start = date; openCalls = [] }
+                for result in results { openCalls.remove(result.tool_use_id ?? "") }
                 outputs = []
                 phase = .running
             case "assistant":
                 outputs = []
+                // Parallel calls share a message. A new message means the earlier calls are settled.
+                if e.message?.id != messageID { openCalls = []; messageID = e.message?.id }
+                for tool in e.message?.tools ?? [] where tool.type == "tool_use" { openCalls.insert(tool.id ?? "") }
                 if ["end_turn","stop_sequence","max_tokens","refusal"].contains(e.message?.stop_reason ?? "") {
                     phase = .finished
                     if e.message?.stop_reason == "end_turn", line.count <= 128 * 1024,
@@ -118,6 +127,7 @@ final class ClaudeReader {
     let desktop: [URL]
     private var meta = [URL:(Date, Desktop)]()
     private var cache = [URL:(Date, ClaudeLog)]()
+    private var subagents = [URL:(checked:Date, newest:Date)]()
     private var knownFiles = Set<URL>()
     private var lastIndex = Date.distantPast
     private var checkedDirs = Date.distantPast
@@ -140,9 +150,25 @@ final class ClaudeReader {
             return v.isDirectory == true && v.isSymbolicLink != true
         }
     }
+    // The parent log is silent while subagents work. Their file times show activity,
+    // so their contents stay unread. Keep a time that still proves activity, and look
+    // for new writes every 15 seconds after that.
+    private func subagentActivity(_ log:URL, at now:Date) -> Date {
+        if let old = subagents[log], now.timeIntervalSince(old.newest) <= Session.quietAfter ||
+            now.timeIntervalSince(old.checked) < 15 { return old.newest }
+        let folder = log.deletingPathExtension().appendingPathComponent("subagents")
+        let files = fm.enumerator(at:folder,includingPropertiesForKeys:[.contentModificationDateKey],options:.skipsHiddenFiles)
+        var newest = Date.distantPast
+        while let file = files?.nextObject() as? URL {
+            if file.pathExtension == "jsonl" { newest = max(newest,modified(file)) }
+        }
+        subagents[log] = (now,newest)
+        return newest
+    }
     private func index(_ now:Date) {
         let time = now.addingTimeInterval(-2*86400)
         knownFiles.removeAll()
+        subagents.removeAll()
         let buckets = dirs(logs) + desktop.flatMap { dirs($0).flatMap(dirs) }
         dirVersions = [:]
         for dir in [logs] + desktop + desktop.flatMap(dirs) + buckets { dirVersions[dir.path] = version(dir.path) }
@@ -207,9 +233,12 @@ final class ClaudeReader {
             let title = displayTitle(d?.title ?? log.title, provider:.claude,key:id)
             let folder = d?.originCwd ?? d?.cwd ?? log.folder
             let outputs = log.phase == .finished ? log.outputs.compactMap { Deliverables.validated($0,folder:folder) } : []
+            let silent = log.phase == .running && now.timeIntervalSince(log.last) > Session.quietAfter
+            let last = silent ? max(log.last,subagentActivity(file,at:now)) : log.last
             result.append(Session(provider:.claude, key:id,title:title,folder:folder,
-                start:start, last:log.last, phase:log.phase, threadStart:d?.threadStart ?? log.fileCreated,
-                outputs:outputs, desktopID:d?.sessionId,inputRequest:log.phase == .waiting ? log.request : nil))
+                start:start, last:last, phase:log.phase, threadStart:d?.threadStart ?? log.fileCreated,
+                outputs:outputs, desktopID:d?.sessionId,inputRequest:log.phase == .waiting ? log.request : nil,
+                openCall:!log.openCalls.isEmpty))
         }
         // A Desktop record without a matching local event stream proves recent activity only.
         for (id,d) in metadata where d.isArchived != true {

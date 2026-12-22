@@ -75,6 +75,10 @@ extension Session {
     var blocked: Bool { progress?.tasks.contains { $0.status == "blocked" } == true }
     var blockedRun: Bool { phase == .running && blocked }
     var needsAttention: Bool { phase == .waiting || blockedRun }
+    // The quiet alert keeps its three-minute cutoff while the row stays in Now.
+    func alertPhase(at now:Date) -> Phase {
+        silence(at:now) != nil ? .quiet : needsAttention ? .waiting : phase
+    }
     var notificationTitle: String {
         if blockedRun { return "Blocked" }
         if ready { return "Ready to review" }

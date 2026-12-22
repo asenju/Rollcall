@@ -78,7 +78,7 @@ struct PreferencesView: View {
             number("Snooze for",$feed.options.snoozeMinutes,[5,15,30,60]," min")
         } header: { Text("Thread list")
         } footer: {
-            Text("Now shows running threads and requests for input. Finished threads move to Recent. After three minutes without activity, a thread moves to Recent as Quiet and returns to Now when work resumes.")
+            Text("Now shows running threads and requests for input. Finished threads move to Recent. After three minutes without activity, a thread moves to Recent as Quiet and returns to Now when work resumes. A Claude thread with an unanswered tool call stays in Now for up to 12 hours because it may need permission.")
         }
         Section {
             number("Flag a stale checklist after",$feed.options.staleMinutes,[3,5,10,15,30]," min")

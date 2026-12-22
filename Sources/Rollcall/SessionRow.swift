@@ -80,7 +80,7 @@ struct SessionRow: View {
         if session.needsAttention { return "Blocked" }
         if session.ready { return "Ready" }
         switch session.phase {
-        case .running: return "Working"
+        case .running: return session.silence(at:now) == nil ? "Working" : "No output"
         case .finished: return "Finished"
         default: return session.phase.rawValue
         }

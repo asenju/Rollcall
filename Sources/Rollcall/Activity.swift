@@ -21,6 +21,8 @@ struct Session: Identifiable, Equatable {
     var desktopID: String?
     var inboxStamp: Int64?
     var inputRequest: String?
+    // Claude's last message has a tool call without a result.
+    var openCall = false
     // An attached conversation has its own turn, checklist, link and read state.
     struct Parent: Equatable {
         let id, title, folder: String
@@ -60,11 +62,21 @@ struct Session: Identifiable, Equatable {
         return remainder == 0 ? "\(minutes / 60)h ago" : "\(minutes / 60)h \(remainder)m ago"
     }
     func long(_ now: Date) -> Bool { (elapsed(now) ?? 0) >= 300 }
+    // A permission prompt, a long command and a crash all leave the same record: a tool
+    // call without a result. Prompts can wait overnight, so allow 12 hours before giving up.
+    static let quietAfter: TimeInterval = 180
+    static let openCallLimit: TimeInterval = 12 * 3600
+    func silence(at now:Date) -> String? {
+        let minutes = Int(now.timeIntervalSince(last) / 60)
+        guard phase == .running, openCall, now.timeIntervalSince(last) > Self.quietAfter else { return nil }
+        let time = minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m"
+        return "No output for \(time). May need permission"
+    }
     // Quiet means that we lost positive evidence of activity. It does not imply completion.
     func effective(at now: Date) -> Session? {
         let age = now.timeIntervalSince(last)
         guard age < 86400 else { return nil }
-        if phase == .running && age > 180 {
+        if phase == .running && age > (openCall ? Self.openCallLimit : Self.quietAfter) {
             var quiet = self
             quiet.phase = .quiet
             return quiet

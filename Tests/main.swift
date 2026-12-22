@@ -903,3 +903,78 @@ do {
     check(archived?.fullTitle == "Test captions")
     print("PASS attached Codex conversation keeps both titles, one active row, child identity and progress, hidden, excluded and archived parent privacy")
 }
+
+do {
+    let home = sandbox.appendingPathComponent("Waits")
+    func event(_ seconds:Int,_ type:String,_ message:String) -> String {
+        #"{"type":"\#(type)","timestamp":"\#(at(seconds))","message":\#(message)}"# + "\n"
+    }
+    func call(_ seconds:Int,_ name:String,_ ids:[String] = ["a"]) -> String {
+        ids.map { event(seconds,"assistant",#"{"id":"m\#(seconds)","stop_reason":"tool_use","content":[{"type":"tool_use","id":"\#($0)","name":"\#(name)"}]}"#) }.joined()
+    }
+    func result(_ seconds:Int,_ id:String = "a") -> String {
+        event(seconds,"user",#"{"content":[{"type":"tool_result","tool_use_id":"\#(id)"}]}"#)
+    }
+    func subagent(_ key:String,_ file:String,_ seconds:Int) throws {
+        let path = "Waits/.claude/projects/sample/\(key)/subagents/\(file).jsonl"
+        try put(path,"")
+        // Only the file time counts, so an unreadable log still shows activity.
+        try fm.setAttributes([.modificationDate:now.addingTimeInterval(Double(seconds)),.posixPermissions:0],ofItemAtPath:sandbox.appendingPathComponent(path).path)
+    }
+    let prompt = event(-80000,"user",#"{"content":"Start"}"#)
+    let logs = [
+        "permission": call(-400,"Edit"),
+        "command": call(-4000,"Bash"),
+        "parallel": call(-400,"Bash",["a","b"]) + result(-395),
+        "overnight": call(-11*3600,"Bash"),
+        "agents": call(-4000,"Agent"),
+        "agentsSilent": call(-4000,"Agent"),
+        "closed": call(-12*3600-60,"Bash"),
+        "answered": call(-500,"Bash") + result(-400),
+        "interrupted": call(-500,"Bash") + event(-400,"user",#"{"content":"Stop"}"#),
+        "missed": call(-500,"Bash") + event(-400,"assistant",#"{"id":"next","content":[{"type":"text"}]}"#),
+    ]
+    for (key,log) in logs { try put("Waits/.claude/projects/sample/\(key).jsonl",prompt + log) }
+    try subagent("agents","agent-1",-900)
+    try subagent("agents","workflows/run/agent-2",-5)
+    try subagent("agentsSilent","agent-1",-400)
+    try subagent("closed","agent-1",-12*3600-60)
+    let reader = ClaudeReader(home:home)
+    let codexCall = orderedExample("codex",-900,-600,-400).effective(at:now)!
+    var snapshot = Snapshot(sessions:try reader.read(now).compactMap { $0.effective(at:now) } + [codexCall],now:now)
+    func found(_ key:String) -> Session { snapshot.sessions.first { $0.key == key }! }
+    func note(_ key:String) -> String? { SessionProgress().gap(for:found(key),at:now) }
+    check(note("permission") == "No output for 6m. May need permission")
+    check(note("command") == "No output for 1h 6m. May need permission")
+    check(note("parallel") == "No output for 6m. May need permission")
+    check(note("overnight") == "No output for 11h 0m. May need permission")
+    check(note("agents") == nil && found("agents").phase == .running && now.timeIntervalSince(found("agents").last) < 10)
+    check(note("agentsSilent") == "No output for 6m. May need permission")
+    let active = Set(["permission","command","parallel","overnight","agents","agentsSilent"])
+    let quiet = Set(["closed","answered","interrupted","missed","codex"])
+    check(quiet.allSatisfy { found($0).phase == .quiet })
+    check(quiet.subtracting(["codex"]).allSatisfy { note($0) == nil } && note("codex") == "No turn checklist yet")
+    var book = ChangeBook()
+    book.start(Snapshot(now:now.addingTimeInterval(-90000)))
+    func keys(_ tab:String) -> Set<String> {
+        Set(book.threads(snapshot.sessions,for:tab,at:now,options:Preferences()).map(\.key))
+    }
+    check(keys("Now") == active && keys("Recent") == quiet && keys("Changes") == quiet)
+    check(snapshot.live.count == 6 && snapshot.inputCount == 0 && snapshot.nowSummary == "6 running")
+    book.snoozes[found("permission").id] = now.addingTimeInterval(600)
+    check(book.inSnoozedGroup(found("permission"),at:now) && keys("Now") == active)
+    book.setHidden(found("permission").id,true)
+    check(book.visible(snapshot).live.count == 5)
+    // A subagent that writes again counts as active on a later check.
+    try fm.setAttributes([.modificationDate:now.addingTimeInterval(14)],ofItemAtPath:home.appendingPathComponent(".claude/projects/sample/agentsSilent/subagents/agent-1.jsonl").path)
+    let later = now.addingTimeInterval(16)
+    check(try reader.read(later).first { $0.key == "agentsSilent" }?.last == now.addingTimeInterval(14))
+    // Alerts keep their original timing, and going quiet later isn't a second change.
+    check(found("permission").alertPhase(at:now) == .quiet && found("closed").alertPhase(at:now) == .quiet)
+    check(found("agents").alertPhase(at:now) == .running)
+    let resumed = try ClaudeReader(home:home).read(now.addingTimeInterval(-350)).first { $0.key == "permission" }!
+    check(resumed.silence(at:now.addingTimeInterval(-350)) == nil && resumed.alertPhase(at:now.addingTimeInterval(-350)) == .running)
+    snapshot.sessions = try ClaudeReader(home:home).read(now.addingTimeInterval(13*3600)).compactMap { $0.effective(at:now.addingTimeInterval(13*3600)) }
+    check(snapshot.live.isEmpty)
+    print("PASS unanswered Claude tool calls and active subagents stay in Now, abandoned and quiet threads leave, Codex unchanged")
+}

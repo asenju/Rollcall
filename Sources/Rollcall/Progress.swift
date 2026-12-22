@@ -33,6 +33,7 @@ struct SessionProgress: Equatable {
 
     // A recent message or a file save doesn't refresh this turn's checklist.
     func gap(for session:Session, at now:Date, minutes threshold:Int = 5) -> String? {
+        if let silence = session.silence(at:now) { return silence }
         guard !unavailable, session.provider == .codex,
               session.phase == .running || session.phase == .quiet,
               let since = taskDate ?? session.start, now.timeIntervalSince(since) >= Double(threshold * 60) else { return nil }

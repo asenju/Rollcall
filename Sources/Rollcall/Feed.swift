@@ -131,15 +131,15 @@ extension Preferences {
            !options.silent(hour:Calendar.current.component(.hour,from:data.now)) {
             let prior = Dictionary(previous.sessions.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
             for session in book.visible(data).sessions where !book.snoozed(session,at:data.now) {
-                let state: Phase = session.needsAttention ? .waiting : session.phase
+                let state = session.alertPhase(at:data.now)
                 guard options.alert(state) else { continue }
                 if let before = prior[session.id] {
-                    let old: Phase = before.needsAttention ? .waiting : before.phase
-                    if old == state && before.phase == session.phase && before.turnKey == session.turnKey &&
+                    let old = before.alertPhase(at:previous.now)
+                    if old == state && (state == .quiet || before.phase == session.phase) && before.turnKey == session.turnKey &&
                        (state != .waiting || before.inputRequest == session.inputRequest) { continue }
                 } else if session.last <= previous.now { continue }
                 let content = UNMutableNotificationContent()
-                content.title = session.notificationTitle
+                content.title = state == .quiet ? state.rawValue : session.notificationTitle
                 content.body = options.mask ? session.provider.rawValue + " thread" : session.fullTitle
                 if options.sound { content.sound = .default }
                 let request = UNNotificationRequest(identifier:session.id,content:content,trigger:nil)

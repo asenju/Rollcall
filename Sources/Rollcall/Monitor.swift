@@ -19,8 +19,6 @@ final class Monitor {
     private var expanded = Set<String>()
     private var waitingForReceipt = false
     private var lastRead = Date.distantPast
-    private var lastExportKey = ""
-    private var lastExport = Date.distantPast
     private let send: (Snapshot) -> Void
 
     init(root: URL = home, send:@escaping (Snapshot)->Void) {
@@ -180,44 +178,6 @@ final class Monitor {
             scheduleTimer()
         }
         let value = report
-        exportThreads(value)
         DispatchQueue.main.async { self.send(value) }
-    }
-
-    // Writes a small JSON summary of the thread list for outside readers (such as a
-    // phone widget fed by a scheduled task). Titles, projects, states and times only.
-    // Never prompts, replies, tool arguments or input requests.
-    private func exportThreads(_ report: Snapshot) {
-        let iso = ISO8601DateFormatter()
-        func row(_ s: Session) -> [String:Any] {
-            var r: [String:Any] = ["tool": s.provider == .codex ? "Codex" : "Claude Code",
-                                   "title": s.fullTitle, "project": s.project,
-                                   "state": s.phase.rawValue, "last": iso.string(from:s.last)]
-            if let start = s.threadStart ?? s.start { r["started"] = iso.string(from:start) }
-            if s.isAutomation { r["automation"] = true }
-            if let tasks = s.progress?.tasks.filter(\.inScope), !tasks.isEmpty {
-                r["done"] = tasks.filter { $0.status == "done" || $0.status == "completed" }.count
-                r["steps"] = tasks.count
-            }
-            return r
-        }
-        let ongoing = report.sessions.filter(\.ongoing)
-        let recent = report.sessions.filter { !$0.ongoing }.sorted { $0.last > $1.last }.prefix(20)
-        let body: [String:Any] = ["at": iso.string(from:report.now),
-                                  "ongoing": ongoing.map(row), "recent": recent.map(row)]
-        guard let data = try? JSONSerialization.data(withJSONObject:body, options:[.sortedKeys]) else { return }
-        // The second copy, ~/Rollcall, is for readers that cannot open ~/Library.
-        let folders = ["Library/Application Support/Rollcall", "Rollcall"].map { root.appendingPathComponent($0) }
-        // Skip the write when only the timestamp would change.
-        let key = data.count.description + String(describing: (ongoing.map { $0.id + $0.phase.rawValue }, recent.map { $0.id + $0.phase.rawValue }))
-        if key == lastExportKey && Date().timeIntervalSince(lastExport) < 300 { return }
-        var saved = true
-        for folder in folders {
-            do {
-                try FileManager.default.createDirectory(at:folder, withIntermediateDirectories:true)
-                try data.write(to:folder.appendingPathComponent("threads.json"), options:.atomic)
-            } catch { saved = false }
-        }
-        if saved { lastExportKey = key; lastExport = Date() }
     }
 }

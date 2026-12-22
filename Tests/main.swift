@@ -978,3 +978,40 @@ do {
     check(snapshot.live.isEmpty)
     print("PASS unanswered Claude tool calls and active subagents stay in Now, abandoned and quiet threads leave, Codex unchanged")
 }
+
+do {
+    let home = sandbox.appendingPathComponent("Export")
+    let files = ["Library/Application Support/Rollcall","Rollcall"].map { home.appendingPathComponent($0 + "/threads.json") }
+    func saved() throws -> [String] { try files.map { try String(contentsOf:$0,encoding:.utf8) } }
+    var options = try JSONSerialization.jsonObject(with:JSONEncoder().encode(Preferences())) as! [String:Any]
+    check(options["exportThreads"] == nil)
+    options["exportThreads"] = true
+    check(try JSONDecoder().decode(Preferences.self,from:JSONSerialization.data(withJSONObject:options)).exportThreads == true)
+
+    var shown = older, secret = newer, child = tie
+    shown.title = "Shown thread"
+    secret.title = "Secret thread"
+    child.title = "Child thread"
+    child.parent = .init(id:secret.id,title:secret.title,folder:secret.folder)
+    let snapshot = Snapshot(sessions:[shown,secret,child],now:now)
+    var book = ChangeBook()
+
+    // Off by default, and off clears files left by the version without a setting.
+    for file in files { try put("Export/" + file.path.dropFirst(home.path.count + 1),"{}") }
+    let export = ThreadExport(root:home)
+    export.update(book.visible(snapshot),on:false)
+    check(files.allSatisfy { !fm.fileExists(atPath:$0.path) })
+
+    export.update(book.visible(snapshot),on:true)
+    check(try saved().allSatisfy { $0.contains("Shown thread") && $0.contains("Secret thread") })
+    // Hiding a thread rewrites the file at once and drops its title from attached rows.
+    book.setHidden(secret.id,true)
+    export.update(book.visible(snapshot),on:true)
+    check(try saved().allSatisfy { $0.contains("Shown thread") && $0.contains("Child thread") && !$0.contains("Secret") })
+
+    export.update(book.visible(snapshot),on:false)
+    check(files.allSatisfy { !fm.fileExists(atPath:$0.path) })
+    export.update(book.visible(snapshot),on:true)
+    check(try saved().count == 2)
+    print("PASS thread list file is off by default, leaves out hidden threads and is deleted when turned off")
+}

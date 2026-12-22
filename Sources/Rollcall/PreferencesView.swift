@@ -53,6 +53,12 @@ struct PreferencesView: View {
         } footer: {
             Text("Use the eye in the toolbar before sharing your screen. Private mode also hides titles in new alerts.")
         }
+        Section {
+            Toggle("Save thread list to a file",isOn:Binding(get:{p.exportThreads ?? false},set:{ feed.options.exportThreads = $0 }))
+        } header: { Text("Other tools")
+        } footer: {
+            Text("Saves titles, projects, states, step counts and times to threads.json in ~/\u{2060}Rollcall and Application Support, so a widget or script can read them. Hidden threads are left out. Private mode doesn’t change the file. Turning this off deletes it.")
+        }
     }
     @ViewBuilder private var threads:some View {
         if !feed.book.hidden.isEmpty {

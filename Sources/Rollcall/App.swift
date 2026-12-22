@@ -6,6 +6,7 @@ import Carbon
     private let panel = NSPopover()
     private var icon: NSStatusItem!
     private var reader: Monitor!
+    private let threadExport = ThreadExport()
     private var shortcut: EventHotKeyRef?
     private var shortcutHandler: EventHandlerRef?
     static func main() {
@@ -27,7 +28,7 @@ import Carbon
             button.action = #selector(toggle)
             button.setAccessibilityLabel("Rollcall")
         }
-        feed.visibilityChanged = { [weak self] in self?.updateIcon() }
+        feed.visibilityChanged = { [weak self] in self?.updateIcon(); self?.updateExport() }
         feed.startWatching = { [weak self] in self?.startWatching() }
         feed.checkReadState = { [weak self] in self?.reader?.checkReadState() }
         feed.refresh = { [weak self] in
@@ -48,6 +49,7 @@ import Carbon
             if old.shortcut != p.shortcut { configureShortcut() }
             if old.width != p.width || old.height != p.height || old.theme != p.theme { resize() }
             updateIcon()
+            updateExport()
             if old.showProjects != p.showProjects || old.showClaude != p.showClaude || old.showCodex != p.showCodex ||
                 old.staleMinutes != p.staleMinutes || old.hideAutomations != p.hideAutomations || old.excluded != p.excluded {
                 reader.refresh()
@@ -73,6 +75,7 @@ import Carbon
         reader = Monitor { [weak self] snapshot in
             self?.feed.accept(snapshot)
             self?.updateIcon()
+            self?.updateExport()
         }
         configureShortcut()
         reader.configure(feed.options)
@@ -104,6 +107,10 @@ import Carbon
                 self?.feed.error = "The shortcut is unavailable. Check your other keyboard shortcuts."
             }
         }
+    }
+    private func updateExport() {
+        guard let report = feed.report else { return }
+        threadExport.update(report,on:feed.options.exportThreads ?? false)
     }
     private func updateIcon() {
         guard let s = feed.report else { return }

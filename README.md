@@ -51,6 +51,8 @@ If you use Task Master, enable **Show saved Task Master checklists** in **Settin
 
 Rollcall reads local session records under `~/.codex`, `~/.claude` and Claude’s Application Support folders for the tools you enable. It uses activity metadata, visible Codex updates and questions, task lists and document links in final replies. Settings, thread identifiers and progress checkpoints stay on your Mac.
 
+**Settings → General → Save thread list to a file** is off by default. When it’s on, Rollcall saves thread titles, projects, states, step counts and times to `threads.json` in `~/Rollcall` and `~/Library/Application Support/Rollcall`, so a widget or script can read them. Hidden threads are left out. Private mode doesn’t change the file. Turning the setting off deletes it.
+
 **Mark Seen** only affects Rollcall. **Mark Read** can update Codex through its local app server. For automations, Rollcall writes the read timestamp directly to the selected runs in Codex’s local inbox database.
 
 Rollcall relies on local file formats that can change between app versions. Checklist completeness depends on what the tool records. Some live permission prompts may not appear. Direct conversation links and read receipts depend on compatible desktop apps. No hook is required or installed.

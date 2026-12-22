@@ -46,6 +46,7 @@ struct Preferences: Codable, Equatable {
     var showCodex = true, showClaude = true, showProjects = true, shortcut = false
     var hideAutomations = false, showUpdates = true
     var largerText: Bool?
+    var exportThreads: Bool?
     var excluded = [String]()
 
     func includes(_ folder: String) -> Bool {

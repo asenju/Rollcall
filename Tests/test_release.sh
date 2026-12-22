@@ -7,6 +7,7 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/Rollcall checks.XXXXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/script" "$tmp/bin"
 cp script/{release,build_and_run}.sh "$tmp/script/"
+cp -R Resources "$tmp/"
 cd "$tmp"
 for tool in awk cat cp dirname ditto grep mkdir mktemp mv plutil rm tee uname; do
     ln -s "$(command -v "$tool")" "bin/$tool"
@@ -86,4 +87,5 @@ grep -Fq 'spctl --assess' log
 grep -Fxq 'local build' "dist/Rollcall.app/Contents/MacOS/Rollcall"
 ditto -x -k "dist/release/Rollcall-1.0-$(uname -m).zip" extracted
 [[ -s "extracted/Rollcall.app/Contents/ticket" ]]
+test -s "extracted/Rollcall.app/Contents/Resources/AppIcon.icns"
 echo 'PASS isolated development build, release checks, failure handling and stapled ZIP'

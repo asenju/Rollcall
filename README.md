@@ -21,7 +21,9 @@ cd Rollcall
 ./install.sh
 ```
 
-The script builds for your Mac, signs the app locally, installs it in `~/Applications/Rollcall.app`, and opens it. You don’t need an Apple developer account. To update, get the latest source and run the same command again. The installer also upgrades a previous Task Watch installation and preserves its settings.
+The script builds and signs Rollcall locally, then opens it. For a new install, it uses `/Applications` if you can write there or `~/Applications` otherwise. You don’t need an Apple developer account.
+
+To update, get the latest source and run `./install.sh` again. The installer updates your existing copy in either Applications folder and preserves your settings. It also upgrades Task Watch in place. If it finds multiple copies, it lists their paths and stops before replacing either one.
 
 ## Start watching
 

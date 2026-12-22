@@ -13,26 +13,34 @@ swift --version | awk '/Swift version/ {split($4,v,"."); ok=(v[1]+0>5 || (v[1]+0
 [[ "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" -ge 14 ]] ||
     fail "Rollcall needs the macOS 14 SDK or later. $tools"
 
-dir="$HOME/Applications"
-app="$dir/Rollcall.app"
-old="$dir/Task Watch.app"
+system=/Applications
+personal="$HOME/Applications"
 bundleID=local.taskwatch.menubar
 previous=""
-for path in "$app" "$old"; do
+for path in "$system/Rollcall.app" "$system/Task Watch.app" \
+            "$personal/Rollcall.app" "$personal/Task Watch.app"; do
     [[ ! -L "$path" ]] || fail "Please move the symbolic link at $path before installing."
     [[ -e "$path" ]] || continue
     id="$(plutil -extract CFBundleIdentifier raw -o - "$path/Contents/Info.plist" 2>/dev/null || true)"
     if [[ "$id" != "$bundleID" ]]; then
-        [[ "$path" != "$app" ]] || fail "A different app already uses $app. Nothing was replaced."
+        [[ "$path" != */Rollcall.app ]] || fail "A different app already uses $path. Nothing was replaced."
         continue
     fi
-    [[ -z "$previous" ]] || fail "Both versions are installed. Keep one copy and run this again."
+    [[ -z "$previous" ]] || fail "Found both $previous and $path. Keep one copy and run this again."
     previous="$path"
 done
 
-echo "Building Rollcall on this Mac…"
-./script/build_and_run.sh --build
+# Never fall back to a second location when updating an existing installation.
+if [[ -n "$previous" ]]; then
+    dir="${previous%/*}"
+elif [[ -w "$system" ]]; then
+    dir="$system"
+else
+    dir="$personal"
+fi
+app="$dir/Rollcall.app"
 mkdir -p "$dir"
+[[ -w "$dir" ]] || fail "Cannot write to $dir. Nothing was installed."
 stage="$(mktemp -d "$dir/.rollcall.XXXXXXXX")"
 cleanup() {
     if [[ -d "$stage/previous" ]]; then
@@ -44,9 +52,10 @@ cleanup() {
     rm -rf "$stage"
 }
 trap cleanup EXIT
-ditto dist/Rollcall.app "$stage/Rollcall.app"
+echo "Building Rollcall on this Mac…"
+./script/build_and_run.sh --bundle "$stage"
+codesign --force --sign - "$stage/Rollcall.app"
 codesign --verify --strict "$stage/Rollcall.app"
-cmp dist/Rollcall.app/Contents/MacOS/Rollcall "$stage/Rollcall.app/Contents/MacOS/Rollcall"
 if [[ -n "$previous" ]]; then
     executable="$(plutil -extract CFBundleExecutable raw -o - "$previous/Contents/Info.plist")"
     running() { ps -axo comm= | grep -Fx "$previous/Contents/MacOS/$executable" >/dev/null; }

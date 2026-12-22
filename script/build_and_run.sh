@@ -6,7 +6,7 @@ if [[ $# -gt 0 ]]; then mode="$1"; fi
 app="$PWD/dist/Rollcall.app"
 build=(swift build -c release)
 if [[ "$mode" == "--bundle" ]]; then
-    # release.sh owns this fresh staging directory and signs the bundle itself.
+    # The installer or release script owns the staging directory and signs the bundle.
     [[ $# == 2 && "$2" == /* && -d "$2" ]] || exit 2
     app="$2/Rollcall.app"
     mkdir "$app"
@@ -15,8 +15,9 @@ fi
 "${build[@]}" --jobs 3 --product Rollcall
 bin="$("${build[@]}" --show-bin-path)/Rollcall"
 out="$app/Contents"
-mkdir -p "$out/MacOS"
+mkdir -p "$out/MacOS" "$out/Resources"
 cp "$bin" "$out/MacOS/Rollcall"
+cp Resources/AppIcon.icns "$out/Resources/AppIcon.icns"
 cat > "$out/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -25,6 +26,7 @@ cat > "$out/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>Rollcall</string>
 <key>CFBundleName</key><string>Rollcall</string>
 <key>CFBundleDisplayName</key><string>Rollcall</string>
+<key>CFBundleIconFile</key><string>AppIcon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>

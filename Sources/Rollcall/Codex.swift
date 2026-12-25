@@ -19,7 +19,17 @@ private final class DB {
         }
         return result
     }
-    func scan(_ sql: String, _ args: [String], while shouldContinue: ([String]) -> Bool) throws {
+    func readProgress(_ sql: String, _ args: [String], while shouldContinue: ([String]) -> Bool) throws {
+        // Outside WAL, finish the read before parsing so writers can commit.
+        if try query("PRAGMA journal_mode").first?.first == "wal" {
+            try scan(sql, args, while: shouldContinue)
+        } else {
+            for row in try query(sql, args) {
+                if !shouldContinue(row) { break }
+            }
+        }
+    }
+    private func scan(_ sql: String, _ args: [String], while shouldContinue: ([String]) -> Bool) throws {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw CocoaError(.fileReadCorruptFile) }
         defer { sqlite3_finalize(statement) }
@@ -220,7 +230,7 @@ extension CodexReader {
             """, key + [session.folder])
         progress.workFolder = directory.first?.first
         var after: String?
-        try history.scan("""
+        try history.readProgress("""
             SELECT created_at_ms, substr(json_extract(item_json,'$.text'),1,16384) AS note, item_type
             FROM thread_items WHERE thread_id=? AND turn_id=? AND item_type IN ('agentMessage','plan')
               AND json_valid(item_json)

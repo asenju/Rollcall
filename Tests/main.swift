@@ -254,6 +254,15 @@ do {
         """)
     let recovered = try codex.progress(for:sample,now:staleTime)
     check(recovered.activity.isEmpty && recovered.tasks.map(\.title) == ["Test","Ship"] && recovered.update == "New note")
+    try database("thread_history_1","""
+        INSERT INTO thread_items VALUES
+        ('fallback','8',8,NULL,NULL,\((stamp+303)*1000),'plan','{"text":"- [~] Ship"}'),
+        ('fallback','8',9,NULL,NULL,NULL,'agentMessage','{"phase":"commentary","text":"Undated"}'),
+        ('fallback','8',10,NULL,NULL,\((stamp+305)*1000),'agentMessage','invalid');
+        """)
+    let newerPlan = try codex.progress(for:sample,now:staleTime)
+    check(newerPlan.tasks.map(\.title) == ["Ship"] && newerPlan.update == "New note")
+    check(newerPlan.updateDate == recovered.updateDate && newerPlan.taskDate == born.addingTimeInterval(303))
     print("PASS hook-free activity, custom warning threshold, plan recovery and no invented steps")
 }
 

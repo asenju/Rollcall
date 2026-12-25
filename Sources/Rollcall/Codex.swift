@@ -12,20 +12,28 @@ private final class DB {
     }
     deinit { sqlite3_close(db) }
     func query(_ sql: String, _ args: [String] = []) throws -> [[String]] {
+        var result = [[String]]()
+        try scan(sql, args) { row in
+            result.append(row)
+            return true
+        }
+        return result
+    }
+    func scan(_ sql: String, _ args: [String], while shouldContinue: ([String]) -> Bool) throws {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw CocoaError(.fileReadCorruptFile) }
         defer { sqlite3_finalize(statement) }
         for (i, arg) in args.enumerated() {
             sqlite3_bind_text(statement, Int32(i+1), arg, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
         }
-        var result = [[String]]()
         while true {
             switch sqlite3_step(statement) {
             case SQLITE_ROW:
-                result.append((0..<sqlite3_column_count(statement)).map { index in
+                let row = (0..<sqlite3_column_count(statement)).map { index in
                     sqlite3_column_text(statement, index).map { String(cString:$0) } ?? ""
-                })
-            case SQLITE_DONE: return result
+                }
+                if !shouldContinue(row) { return }
+            case SQLITE_DONE: return
             default: throw CocoaError(.fileReadUnknown)
             }
         }
@@ -211,16 +219,15 @@ extension CodexReader {
             ORDER BY rollout_ordinal DESC LIMIT 1
             """, key + [session.folder])
         progress.workFolder = directory.first?.first
-        let updates = try history.query("""
+        var after: String?
+        try history.scan("""
             SELECT created_at_ms, substr(json_extract(item_json,'$.text'),1,16384) AS note, item_type
             FROM thread_items WHERE thread_id=? AND turn_id=? AND item_type IN ('agentMessage','plan')
               AND json_valid(item_json)
               AND (item_type='plan' OR json_extract(item_json,'$.phase')='commentary')
               AND length(trim(note)) > 0 AND note NOT LIKE '::browser-complete%'
             ORDER BY rollout_ordinal DESC
-            """,key)
-        var after: String?
-        for row in updates {
+            """,key) { row in
             let date = Double(row[0]).map { Date(timeIntervalSince1970:$0/1000) }
             let (tasks,note) = SessionProgress.parse(row[1])
             if progress.updateDate == nil && row[2] == "agentMessage" {
@@ -232,7 +239,7 @@ extension CodexReader {
                 progress.taskDate = date
                 after = row[0]
             }
-            if !progress.tasks.isEmpty && progress.updateDate != nil { break }
+            return progress.tasks.isEmpty || progress.updateDate == nil
         }
         // Activity is independent of the reminder hook. Count events, never
         // task completions. Only read event types and timestamps, not arguments.

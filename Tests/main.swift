@@ -254,6 +254,29 @@ do {
         """)
     let recovered = try codex.progress(for:sample,now:staleTime)
     check(recovered.activity.isEmpty && recovered.tasks.map(\.title) == ["Test","Ship"] && recovered.update == "New note")
+    try database("thread_history_1","""
+        INSERT INTO thread_items VALUES
+        ('fallback','8',8,NULL,NULL,\((stamp+303)*1000),'plan','{"text":"- [~] Ship"}'),
+        ('fallback','8',9,NULL,NULL,NULL,'agentMessage','{"phase":"commentary","text":"Undated"}'),
+        ('fallback','8',10,NULL,NULL,\((stamp+305)*1000),'agentMessage','invalid');
+        """)
+    // Keep a writer open and initialize the WAL files for the read-only connection.
+    var writer: OpaquePointer?
+    check(sqlite3_open(sandbox.appendingPathComponent(".codex/thread_history_1.sqlite").path,&writer) == SQLITE_OK)
+    defer { sqlite3_close(writer) }
+    for mode in ["wal", "delete"] {
+        var statement: OpaquePointer?
+        check(sqlite3_prepare_v2(writer,"PRAGMA journal_mode=\(mode)",-1,&statement,nil) == SQLITE_OK)
+        check(sqlite3_step(statement) == SQLITE_ROW)
+        check(String(cString:sqlite3_column_text(statement,0)) == mode)
+        check(sqlite3_finalize(statement) == SQLITE_OK)
+        check(sqlite3_exec(writer,"SELECT 1 FROM thread_items LIMIT 1",nil,nil,nil) == SQLITE_OK)
+        let newerPlan = try codex.progress(for:sample,now:staleTime)
+        check(newerPlan.tasks.map(\.title) == ["Ship"] && newerPlan.update == "New note")
+        check(newerPlan.updateDate == recovered.updateDate && newerPlan.taskDate == born.addingTimeInterval(303))
+        let latest = try codex.progress(for:nextRun,now:staleTime)
+        check(latest == current)
+    }
     print("PASS hook-free activity, custom warning threshold, plan recovery and no invented steps")
 }
 

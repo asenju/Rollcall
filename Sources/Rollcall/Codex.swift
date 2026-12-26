@@ -78,7 +78,8 @@ final class CodexReader {
         let full = force || now.timeIntervalSince(indexed) > 120 || newest < highWater
         var targets = Set(cache.values.filter(\.ongoing).map(\.key))
         if !full {
-            let added = try history.query("SELECT DISTINCT thread_id FROM thread_turns WHERE rowid>\(highWater)")
+            // DISTINCT can scan the entire thread index even when no turns were added. Seek by rowid instead.
+            let added = try history.query("SELECT DISTINCT thread_id FROM thread_turns NOT INDEXED WHERE rowid>\(highWater)")
             targets.formUnion(added.compactMap(\.first))
             if targets.isEmpty { return withReceipts(state) }
         }

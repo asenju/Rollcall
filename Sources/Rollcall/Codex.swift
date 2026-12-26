@@ -69,6 +69,14 @@ final class CodexReader {
         UNION SELECT path FROM project_roots
         """).compactMap(\.first)
     }
+    static func addedThreadsSQL(after highWater: Int64, newest: Int64) -> String {
+        // DISTINCT may scan the whole thread index on idle polls, but that index can win on catch-up.
+        // Cap the span even for high starting rowids. Gaps only affect the hint, never the result.
+        let (span, overflow) = newest.subtractingReportingOverflow(highWater)
+        let seek = span == 0 || (!overflow && (1...512).contains(span) && span <= highWater)
+        let hint = seek ? " NOT INDEXED" : ""
+        return "SELECT DISTINCT thread_id FROM thread_turns\(hint) WHERE rowid>\(highWater)"
+    }
     func read(_ now: Date, force: Bool = false) throws -> [Session] {
         let history = try database("thread_history")
         let state = try database("state")
@@ -78,8 +86,7 @@ final class CodexReader {
         let full = force || now.timeIntervalSince(indexed) > 120 || newest < highWater
         var targets = Set(cache.values.filter(\.ongoing).map(\.key))
         if !full {
-            // DISTINCT can scan the entire thread index even when no turns were added. Seek by rowid instead.
-            let added = try history.query("SELECT DISTINCT thread_id FROM thread_turns NOT INDEXED WHERE rowid>\(highWater)")
+            let added = try history.query(Self.addedThreadsSQL(after:highWater, newest:newest))
             targets.formUnion(added.compactMap(\.first))
             if targets.isEmpty { return withReceipts(state) }
         }

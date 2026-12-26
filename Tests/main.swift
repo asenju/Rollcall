@@ -48,6 +48,16 @@ INSERT INTO thread_turns VALUES
 ('e','6','inProgress',1,\(stamp-4),NULL);
 INSERT INTO thread_items VALUES('a','1',4,NULL,NULL,\(recent*1000));
 """)
+do {
+    // Check which queries constrain SQLite, without requiring a particular planner version.
+    func seeks(_ cursor: Int64, _ newest: Int64) -> Bool {
+        CodexReader.addedThreadsSQL(after:cursor, newest:newest).contains("NOT INDEXED")
+    }
+    check(seeks(10_000,10_000) && seeks(10_000,10_512) && !seeks(10_000,10_513))
+    check(seeks(400,800) && !seeks(399,800))
+    check(!seeks(1,10_000) && !seeks(1_000_001,1_010_000))
+    check(seeks(.max-1,.max) && !seeks(.min,.max))
+}
 let codex = CodexReader(sandbox.appendingPathComponent(".codex"))
 let sessions = try codex.read(now).compactMap{$0.effective(at:now)}
 check(sessions.count==3 && sessions.filter{$0.phase == .running && $0.long(now)}.count==1)
@@ -59,11 +69,18 @@ try database("thread_history_1","""
 INSERT INTO thread_turns VALUES
 ('d','intermediate','completed',3,\(recent),\(stamp-2)),
 ('a','7','inProgress',2,\(stamp),NULL),
-('d','5','completed',4,\(stamp-1),\(stamp));
+('d','restarted','completed',4,\(stamp-1),\(stamp));
 """)
 let changed = try codex.read(now)
 check(changed.first{$0.key=="a"}?.phase == .running)
-check(changed.filter{$0.key=="d"}.map(\.turnID) == ["5"])
+check(changed.filter{$0.key=="d"}.map(\.turnID) == ["restarted"])
+// A single turn after a large rowid gap must refresh an already finished thread.
+try database("thread_history_1","""
+INSERT INTO thread_turns(rowid,thread_id,turn_id,status,rollout_ordinal,started_at,completed_at)
+VALUES (10000,'d','5','completed',5,\(stamp),\(stamp));
+""")
+let gapped = try codex.read(now)
+check(gapped.filter{$0.key=="d"}.map(\.turnID) == ["5"])
 print("PASS Codex active, quiet, completion, restart, archive and worker exclusion")
 try database("thread_history_1","""
 ALTER TABLE thread_items ADD COLUMN item_type TEXT;

@@ -37,13 +37,14 @@ UPDATE threads SET created_at=\(stamp-7200) WHERE id='a';
 """)
 try database("thread_history_1","""
 CREATE TABLE thread_turns(thread_id TEXT,turn_id TEXT,status TEXT,rollout_ordinal INT,started_at INT,completed_at INT);
+CREATE INDEX turns_by_thread ON thread_turns(thread_id,rollout_ordinal);
 CREATE TABLE thread_items(thread_id TEXT,turn_id TEXT,rollout_ordinal INT,completed_at_ms INT,started_at_ms INT,created_at_ms INT);
 INSERT INTO thread_turns VALUES
 ('a','1','inProgress',1,\(stamp-450),NULL),
 ('b','2','inProgress',1,\(stamp-3600),NULL),
 ('c','3','inProgress',1,\(stamp-25),NULL),
 ('d','4','inProgress',1,\(stamp-20),NULL),
-('d','5','completed',2,\(stamp-13),\(recent)),
+('d','previous','completed',2,\(stamp-13),\(recent)),
 ('e','6','inProgress',1,\(stamp-4),NULL);
 INSERT INTO thread_items VALUES('a','1',4,NULL,NULL,\(recent*1000));
 """)
@@ -54,9 +55,15 @@ check(sessions.first{$0.key=="b"}?.phase == .quiet && sessions.first{$0.key=="d"
 try database("thread_history_1","UPDATE thread_turns SET status='completed',completed_at=\(stamp) WHERE thread_id='a';")
 let done = try codex.read(now)
 check(done.first{$0.key=="a"}?.phase == .finished)
-try database("thread_history_1","INSERT INTO thread_turns VALUES ('a','7','inProgress',2,\(stamp),NULL);")
+try database("thread_history_1","""
+INSERT INTO thread_turns VALUES
+('d','intermediate','completed',3,\(recent),\(stamp-2)),
+('a','7','inProgress',2,\(stamp),NULL),
+('d','5','completed',4,\(stamp-1),\(stamp));
+""")
 let changed = try codex.read(now)
 check(changed.first{$0.key=="a"}?.phase == .running)
+check(changed.filter{$0.key=="d"}.map(\.turnID) == ["5"])
 print("PASS Codex active, quiet, completion, restart, archive and worker exclusion")
 try database("thread_history_1","""
 ALTER TABLE thread_items ADD COLUMN item_type TEXT;

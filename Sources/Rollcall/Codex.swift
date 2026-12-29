@@ -77,6 +77,34 @@ final class CodexReader {
         let hint = seek ? " NOT INDEXED" : ""
         return "SELECT DISTINCT thread_id FROM thread_turns\(hint) WHERE rowid>\(highWater)"
     }
+    static func latestTurnsSQL(cutoff: Int, targetCount: Int, batch: Bool = true) -> String {
+        let select = """
+          SELECT t.thread_id,t.status,t.started_at,t.completed_at,
+                 (SELECT max(coalesce(i.completed_at_ms,0),coalesce(i.started_at_ms,0),i.created_at_ms)
+                    FROM thread_items i WHERE i.thread_id=t.thread_id AND i.turn_id=t.turn_id
+                    ORDER BY i.rollout_ordinal DESC LIMIT 1), t.turn_id
+        """
+        if batch && targetCount > 1 {
+            // Compute max once per target, not once per historical turn. Keep
+            // every tied row so the reader can detect an ambiguous result.
+            let values = Array(repeating:"(?)",count:targetCount).joined(separator:",")
+            return """
+              WITH targets(id) AS (VALUES \(values)), latest(id,ordinal) AS MATERIALIZED (
+                  SELECT id, (SELECT max(p.rollout_ordinal) FROM thread_turns p WHERE p.thread_id=targets.id)
+                  FROM targets
+              )
+              \(select)
+              FROM latest JOIN thread_turns t ON t.thread_id=latest.id AND t.rollout_ordinal=latest.ordinal
+            """
+        }
+        let ids = Array(repeating:"?",count:targetCount).joined(separator:",")
+        let filter = targetCount == 0 ? "(t.status='inProgress' OR t.completed_at >= \(cutoff))" : "t.thread_id IN (\(ids))"
+        return """
+          \(select)
+          FROM thread_turns t WHERE \(filter)
+             AND t.rollout_ordinal=(SELECT max(p.rollout_ordinal) FROM thread_turns p WHERE p.thread_id=t.thread_id)
+        """
+    }
     func read(_ now: Date, force: Bool = false) throws -> [Session] {
         let history = try database("thread_history")
         let state = try database("state")
@@ -90,16 +118,15 @@ final class CodexReader {
             targets.formUnion(added.compactMap(\.first))
             if targets.isEmpty { return withReceipts(state) }
         }
-        let filter = full ? "(t.status='inProgress' OR t.completed_at >= \(cutoff))"
-          : "t.thread_id IN (" + targets.map { _ in "?" }.joined(separator:",") + ")"
-        let rows = try history.query("""
-          SELECT t.thread_id,t.status,t.started_at,t.completed_at,
-                 (SELECT max(coalesce(i.completed_at_ms,0),coalesce(i.started_at_ms,0),i.created_at_ms)
-                    FROM thread_items i WHERE i.thread_id=t.thread_id AND i.turn_id=t.turn_id
-                    ORDER BY i.rollout_ordinal DESC LIMIT 1), t.turn_id
-          FROM thread_turns t WHERE \(filter)
-             AND t.rollout_ordinal=(SELECT max(p.rollout_ordinal) FROM thread_turns p WHERE p.thread_id=t.thread_id)
-        """,full ? [] : Array(targets))
+        let arguments = full ? [] : Array(targets)
+        func latest(_ batch: Bool) throws -> [[String]] {
+            try history.query(Self.latestTurnsSQL(cutoff:cutoff, targetCount:arguments.count, batch:batch), arguments)
+        }
+        var rows = try latest(true)
+        // On a tie use the original lookup: SQLite's first row can depend on the index.
+        if arguments.count > 1 && Set(rows.map { $0[0] }).count < rows.count {
+            rows = try latest(false)
+        }
         var next = full ? [:] : cache
         if !full { for id in targets { next.removeValue(forKey:id) } }
         let turns = Dictionary(rows.map { ($0[0],$0) }, uniquingKeysWith: { first,_ in first })

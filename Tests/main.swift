@@ -66,14 +66,46 @@ try database("thread_history_1","UPDATE thread_turns SET status='completed',comp
 let done = try codex.read(now)
 check(done.first{$0.key=="a"}?.phase == .finished)
 try database("thread_history_1","""
+DROP INDEX turns_by_thread;
+CREATE INDEX turns_by_thread ON thread_turns(thread_id,rollout_ordinal,turn_id);
 INSERT INTO thread_turns VALUES
 ('d','intermediate','completed',3,\(recent),\(stamp-2)),
 ('a','7','inProgress',2,\(stamp),NULL),
+('a','unknown','completed',NULL,\(stamp),\(stamp)),
 ('d','restarted','completed',4,\(stamp-1),\(stamp));
 """)
 let changed = try codex.read(now)
-check(changed.first{$0.key=="a"}?.phase == .running)
+check(changed.first{$0.key=="a"}?.turnID == "7" && changed.first{$0.key=="a"}?.phase == .running)
 check(changed.filter{$0.key=="d"}.map(\.turnID) == ["restarted"])
+try database("thread_history_1","INSERT INTO thread_turns VALUES ('d','another','inProgress',4,\(stamp),NULL);")
+do {
+    // Keep both tied turns for the reader. The original query's first match can
+    // depend on the index, so choosing the lowest rowid here is not equivalent.
+    var db: OpaquePointer?
+    let path = sandbox.appendingPathComponent(".codex/thread_history_1.sqlite").path
+    check(sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK)
+    defer { sqlite3_close(db) }
+    func tiedTurns(batch: Bool) -> [String] {
+        let query = CodexReader.latestTurnsSQL(cutoff:0, targetCount:2, batch:batch)
+        var stmt: OpaquePointer?
+        check(sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK)
+        defer { sqlite3_finalize(stmt) }
+        let copy = unsafeBitCast(-1, to:sqlite3_destructor_type.self)
+        check(sqlite3_bind_text(stmt, 1, "d", -1, copy) == SQLITE_OK)
+        check(sqlite3_bind_text(stmt, 2, "a", -1, copy) == SQLITE_OK)
+        var ids = [String]()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if String(cString:sqlite3_column_text(stmt, 0)) == "d" {
+                ids.append(String(cString:sqlite3_column_text(stmt, 5)))
+            }
+        }
+        return ids
+    }
+    let original = tiedTurns(batch:false)
+    check(original.count == 2 && tiedTurns(batch:true).sorted() == original.sorted())
+    let tied = try codex.read(now)
+    check(tied.first { $0.key == "d" }?.turnID == original.first)
+}
 // A single turn after a large rowid gap must refresh an already finished thread.
 try database("thread_history_1","""
 INSERT INTO thread_turns(rowid,thread_id,turn_id,status,rollout_ordinal,started_at,completed_at)

@@ -101,7 +101,6 @@ struct Checklist: Identifiable, Equatable {
     var count: Int { tasks.filter(\.inScope).count }
     var done: Int { tasks.filter { $0.status == "done" }.count }
     var blocked: Int { tasks.filter { $0.status == "blocked" }.count }
-    var active: [Item] { tasks.filter { $0.status == "in-progress" } }
     static func read(_ path: String) throws -> [Checklist] {
         let url = URL(fileURLWithPath: path)
         let values = try url.resourceValues(forKeys: [.contentModificationDateKey,.isRegularFileKey,.fileSizeKey,.isSymbolicLinkKey])
@@ -122,7 +121,6 @@ struct Snapshot: Equatable {
     var now = Date()
     var live: [Session] { sessions.filter { $0.phase == .running } }
     var inputCount: Int { sessions.filter { $0.phase == .waiting }.count }
-    var longCount: Int { live.filter { $0.long(now) }.count }
 }
 
 func displayTitle(_ name: String?, provider: Provider, key: String) -> String {
